@@ -8,9 +8,20 @@ namespace Architecture.Tests;
 
 public sealed class DomainConventionTests
 {
-    private static readonly Assembly[] ServiceDomains = [typeof(Ordering.Domain.Orders.Order).Assembly];
+    // Catalog is a single vertical-slice project, so it appears in both lists.
+    private static readonly Assembly[] ServiceDomains =
+    [
+        typeof(Ordering.Domain.Orders.Order).Assembly,
+        typeof(Inventory.Domain.Stock.StockItem).Assembly,
+        typeof(Catalog.Api.Domain.Product).Assembly,
+    ];
 
-    private static readonly Assembly[] ServiceApplications = [typeof(Ordering.Application.DependencyInjection).Assembly];
+    private static readonly Assembly[] ServiceApplications =
+    [
+        typeof(Ordering.Application.DependencyInjection).Assembly,
+        typeof(Inventory.Application.DependencyInjection).Assembly,
+        typeof(Catalog.Api.Domain.Product).Assembly,
+    ];
 
     [Fact]
     public void Domain_building_blocks_are_abstract_so_services_must_derive_their_own_types()

@@ -24,11 +24,18 @@ public sealed class LayerDependencyTests
             "Ordering",
             typeof(Ordering.Domain.Orders.Order).Assembly,
             typeof(Ordering.Application.DependencyInjection).Assembly),
+        new ServiceLayers(
+            "Inventory",
+            typeof(Inventory.Domain.Stock.StockItem).Assembly,
+            typeof(Inventory.Application.DependencyInjection).Assembly),
     };
 
     private static readonly string[] InfrastructureNamespaces =
     [
+        "BuildingBlocks.Persistence",
+        "BuildingBlocks.Web",
         "Microsoft.EntityFrameworkCore",
+        "Microsoft.Data.SqlClient",
         "Microsoft.AspNetCore",
         "RabbitMQ",
         "Confluent.Kafka",
