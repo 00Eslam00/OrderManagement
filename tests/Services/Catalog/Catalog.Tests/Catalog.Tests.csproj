@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\..\src\Services\Catalog\Catalog.Api\Catalog.Api.csproj" />
+  </ItemGroup>
+</Project>
