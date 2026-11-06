@@ -1,5 +1,6 @@
 using BuildingBlocks.Application.Events;
 using BuildingBlocks.Persistence;
+using BuildingBlocks.Persistence.Messaging;
 using Inventory.Domain.Stock;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
@@ -17,6 +18,7 @@ public sealed class InventoryDbContext(DbContextOptions<InventoryDbContext> opti
     {
         modelBuilder.HasDefaultSchema(Schema);
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(InventoryDbContext).Assembly);
+        modelBuilder.AddMessagingTables();
     }
 }
 
