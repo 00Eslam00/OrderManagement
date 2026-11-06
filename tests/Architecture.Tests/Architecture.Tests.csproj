@@ -4,8 +4,11 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\BuildingBlocks\BuildingBlocks.Application\BuildingBlocks.Application.csproj" />
+    <ProjectReference Include="..\..\src\Contracts\Contracts\Contracts.csproj" />
     <ProjectReference Include="..\..\src\Services\Ordering\Ordering.Application\Ordering.Application.csproj" />
     <ProjectReference Include="..\..\src\Services\Inventory\Inventory.Application\Inventory.Application.csproj" />
     <ProjectReference Include="..\..\src\Services\Catalog\Catalog.Api\Catalog.Api.csproj" />
+    <ProjectReference Include="..\..\src\Services\Payment\Payment.Api\Payment.Api.csproj" />
+    <ProjectReference Include="..\..\src\Services\Shipping\Shipping.Api\Shipping.Api.csproj" />
   </ItemGroup>
 </Project>

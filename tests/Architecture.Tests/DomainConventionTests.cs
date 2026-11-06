@@ -1,5 +1,6 @@
 using System.Reflection;
 using BuildingBlocks.Application.Messaging;
+using BuildingBlocks.Application.Messaging.Integration;
 using BuildingBlocks.Domain;
 using MediatR;
 using NetArchTest.Rules;
@@ -8,12 +9,14 @@ namespace Architecture.Tests;
 
 public sealed class DomainConventionTests
 {
-    // Catalog is a single vertical-slice project, so it appears in both lists.
+    // Catalog, Payment and Shipping are single-project services, so they appear in both lists.
     private static readonly Assembly[] ServiceDomains =
     [
         typeof(Ordering.Domain.Orders.Order).Assembly,
         typeof(Inventory.Domain.Stock.StockItem).Assembly,
         typeof(Catalog.Api.Domain.Product).Assembly,
+        typeof(Payment.Api.Domain.OrderPayment).Assembly,
+        typeof(Shipping.Api.Domain.Shipment).Assembly,
     ];
 
     private static readonly Assembly[] ServiceApplications =
@@ -21,7 +24,41 @@ public sealed class DomainConventionTests
         typeof(Ordering.Application.DependencyInjection).Assembly,
         typeof(Inventory.Application.DependencyInjection).Assembly,
         typeof(Catalog.Api.Domain.Product).Assembly,
+        typeof(Payment.Api.Domain.OrderPayment).Assembly,
+        typeof(Shipping.Api.Domain.Shipment).Assembly,
     ];
+
+    [Fact]
+    public void Integration_message_handlers_are_internal_implementation_details()
+    {
+        var handlers = ServiceApplications
+            .SelectMany(a => a.GetTypes())
+            .Where(t => t.GetInterfaces().Any(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IIntegrationMessageHandler<>)))
+            .ToList();
+
+        handlers.Count.ShouldBeGreaterThanOrEqualTo(4, "Ordering, Inventory, Payment and Shipping all handle messages");
+        handlers.ShouldAllBe(t => !t.IsPublic && t.IsSealed);
+    }
+
+    [Fact]
+    public void Message_contracts_depend_only_on_the_message_attribute()
+    {
+        var result = Types.InAssembly(typeof(Contracts.Inventory.ReserveStock).Assembly)
+            .ShouldNot().HaveDependencyOnAny("BuildingBlocks.Domain", "BuildingBlocks.Application", "Microsoft", "MediatR", "Ordering", "Inventory", "Payment", "Shipping", "Catalog")
+            .GetResult();
+
+        result.IsSuccessful.ShouldBeTrue($"Contracts must stay a dependency-free shared package: {string.Join(", ", result.FailingTypeNames ?? [])}");
+    }
+
+    [Fact]
+    public void Domain_layers_never_reference_message_contracts()
+    {
+        var result = Types.InAssemblies([typeof(Ordering.Domain.Orders.Order).Assembly, typeof(Inventory.Domain.Stock.StockItem).Assembly])
+            .ShouldNot().HaveDependencyOnAny("Contracts", "BuildingBlocks.Contracts")
+            .GetResult();
+
+        result.IsSuccessful.ShouldBeTrue();
+    }
 
     [Fact]
     public void Domain_building_blocks_are_abstract_so_services_must_derive_their_own_types()
