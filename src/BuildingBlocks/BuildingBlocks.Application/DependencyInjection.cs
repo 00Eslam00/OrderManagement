@@ -10,7 +10,8 @@ public static class CqrsServiceCollectionExtensions
 {
     /// <summary>
     /// Registers, from <paramref name="assemblies"/>: MediatR handlers, validators and domain event handlers,
-    /// plus the pipeline, outermost first: Logging, Validation, UnitOfWork (commands only), Handler.
+    /// plus the pipeline, outermost first: Logging, Validation, ConcurrencyRetry (opt-in commands),
+    /// UnitOfWork (commands only), Handler.
     /// </summary>
     public static IServiceCollection AddCqrs(this IServiceCollection services, params Assembly[] assemblies)
     {
@@ -19,8 +20,11 @@ public static class CqrsServiceCollectionExtensions
             cfg.RegisterServicesFromAssemblies(assemblies);
             cfg.AddOpenBehavior(typeof(LoggingBehavior<,>));
             cfg.AddOpenBehavior(typeof(ValidationBehavior<,>));
+            cfg.AddOpenBehavior(typeof(ConcurrencyRetryBehavior<,>));
             cfg.AddOpenBehavior(typeof(UnitOfWorkBehavior<,>));
         });
+
+        services.TryAddSingleton(new ConcurrencyRetryOptions());
 
         services.AddValidatorsFromAssemblies(assemblies, includeInternalTypes: true);
         services.TryAddScoped<IDomainEventDispatcher, DomainEventDispatcher>();

@@ -1,3 +1,4 @@
+using BuildingBlocks.Application.Abstractions;
 using Microsoft.EntityFrameworkCore;
 using Ordering.Domain.Orders;
 
@@ -71,6 +72,7 @@ public sealed class OrderPersistenceTests(OrderingApiFactory factory)
         await dbA.SaveChangesAsync(Ct);
 
         copyB.Cancel("customer request", DateTimeOffset.UtcNow);
-        await Should.ThrowAsync<DbUpdateConcurrencyException>(() => dbB.SaveChangesAsync(Ct));
+        var conflict = await Should.ThrowAsync<ConcurrencyConflictException>(() => dbB.SaveChangesAsync(Ct));
+        conflict.InnerException.ShouldBeOfType<DbUpdateConcurrencyException>();
     }
 }

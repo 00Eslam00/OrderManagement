@@ -6,7 +6,7 @@ using Ordering.Domain.Orders;
 
 namespace Ordering.Application.Orders.Commands;
 
-public sealed record CancelOrder(Guid OrderId, string Reason) : ICommand;
+public sealed record CancelOrder(Guid OrderId, string Reason) : ICommand, IRetryOnConcurrencyConflict;
 
 internal sealed class CancelOrderValidator : AbstractValidator<CancelOrder>
 {

@@ -6,6 +6,13 @@ namespace BuildingBlocks.Application.Messaging;
 /// <summary>Marker for every command, so pipeline behaviors can target writes only.</summary>
 public interface IBaseCommand;
 
+/// <summary>
+/// Opt-in for commands that are safe to re-run from scratch when their save hits a concurrency conflict:
+/// the handler reloads current state and re-applies the change. Don't use it for commands with side effects
+/// outside the unit of work.
+/// </summary>
+public interface IRetryOnConcurrencyConflict;
+
 /// <summary>A write that returns no value.</summary>
 public interface ICommand : IRequest<Result>, IBaseCommand;
 
