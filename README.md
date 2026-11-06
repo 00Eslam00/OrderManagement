@@ -18,6 +18,8 @@ test-first.
 dotnet test
 ```
 
+Docker must be running: integration and end-to-end tests start their own SQL Server, Redis and RabbitMQ containers.
+
 ## Start local infrastructure
 
 ```bash
@@ -36,8 +38,9 @@ docker compose -f deploy/docker-compose/docker-compose.infra.yml up -d
 ## Repository layout
 
 ```
-src/BuildingBlocks/   shared kernel: Domain, Application (CQRS pipeline), Persistence (EF Core), Web (HTTP conventions)
-src/Services/         Ordering, Inventory (Clean Architecture), Catalog (vertical slices)
+src/BuildingBlocks/   shared kernel: Domain, Application (CQRS), Persistence (EF Core, outbox/inbox), Messaging (RabbitMQ), Web, Contracts (message attribute)
+src/Contracts/        versioned integration messages shared by the services
+src/Services/         Ordering, Inventory (Clean Architecture); Catalog, Payment, Shipping (single project)
 tests/                unit, integration, architecture and end-to-end tests
 deploy/               docker-compose, later Helm charts
 docs/                 plan and ADRs
@@ -53,6 +56,7 @@ docs/                 plan and ADRs
 - `PagedResult<T>`
 - **Persistence** (Phase 2): `ServiceDbContext` dispatches domain events before commit and translates EF/SQL errors into `ConcurrencyConflictException` / `UniqueConstraintViolationException`. `AddServiceDbContext<T>()` and `MigrateDatabaseAsync<T>()`.
 - **Web** (Phase 2): `AddServiceDefaults()` / `UseServiceDefaults()` (problem details, exception handler, OpenAPI + Scalar, `/health`), plus `result.Match(...)` and `error.ToProblem()`.
+- **Messaging** (Phase 3): `IMessageOutbox` (transactional outbox), `IIntegrationMessageHandler<T>`, and `AddRabbitMqMessaging<TContext>()`, which wires the outbox relay and an inbox-backed consumer with retry tiers and a dead-letter queue.
 - Architecture tests enforce the dependency rule for every service
 
 ## Ordering service (Phase 1)
@@ -64,21 +68,7 @@ Clean Architecture: `Ordering.Domain` → `Ordering.Application` → `Ordering.I
 - **Infrastructure:** EF Core 9 on SQL Server, schema `ordering`, with `rowversion` optimistic concurrency. The `OrderSummaries` read model is projected from domain events in the same transaction ([ADR-0008](docs/adr/0008-ordering-read-model-and-idempotency.md)).
 - **API:** Minimal APIs under `/api/v1/orders`, RFC 9457 problem details with an error `code`, OpenAPI + Scalar UI, and `/health`.
 
-### Run it
-
-```bash
-docker compose -f deploy/docker-compose/docker-compose.infra.yml up -d sqlserver
-```
-
-```bash
-dotnet run --project src/Services/Ordering/Ordering.Api --launch-profile http
-```
-
-In Development, the database and its migrations are created on startup.
-
-- API reference / try-it UI: http://localhost:5101/scalar/v1
-- OpenAPI document: http://localhost:5101/openapi/v1.json
-- Sample requests: [Ordering.Api.http](src/Services/Ordering/Ordering.Api/Ordering.Api.http)
+Run it as described in [Running the services](#running-the-services).
 
 | Method | Route | Result |
 |---|---|---|
@@ -87,7 +77,7 @@ In Development, the database and its migrations are created on startup.
 | GET | `/api/v1/orders?customerId=&page=&pageSize=` | 200 paged summaries, newest first |
 | POST | `/api/v1/orders/{id}/cancel` `{ "reason": "..." }` | 204; 404; 409 invalid transition |
 
-Interim shortcuts: `customerId` and prices still come from the request. Identity arrives in Phase 5. Catalog exists now, but Ordering is fed Catalog data in Phases 3–4.
+Interim shortcuts: `customerId` and prices still come from the request. Identity arrives in Phase 5, and Ordering is fed Catalog data in Phase 4.
 
 ## Inventory service (Phase 2)
 
@@ -117,10 +107,33 @@ A single project of vertical slices: `Features/Products/*.cs`, each with its req
 | PUT | `/api/v1/products/{id}` | 204; 404 |
 | DELETE | `/api/v1/products/{id}` | 204 (soft delete) |
 
+## Order workflow over RabbitMQ (Phase 3)
+
+Placing an order starts an orchestrated **saga** in Ordering. It drives Inventory, Payment and Shipping through RabbitMQ commands and replies, and compensates on failure ([ADR-0011](docs/adr/0011-rabbitmq-messaging-and-order-saga.md)):
+
+```
+PlaceOrder ─► ReserveStock ─► AuthorizePayment ─► CreateShipment ─► FulfillStock      order: Shipped
+                 │ fails          │ declined          │ no reply in time
+                 ▼                ▼                   ▼
+              Failed      Failed + ReleaseStock   Cancelled + ReleaseStock + RefundPayment
+Customer cancel at any step ─► ReleaseStock (+ RefundPayment once paid)
+```
+
+- **Reliable delivery:**
+  - A transactional outbox with publisher confirms gets every message out.
+  - An inbox gives exactly-once effects: the handler, its replies and the inbox record commit in one transaction.
+  - Failures move through retry tiers (1 s / 5 s / 30 s), then into `{service}.dlq`.
+- **Safe under duplicates and races:**
+  - Late or duplicate replies are ignored, or compensated if they land after the order gave up.
+  - Every step has a timeout (`Ordering:Fulfillment:StepTimeout`, default 2 min).
+- **Payment** (`:5104`) uses a simulated gateway. It declines totals above `Payment:Gateway:DeclineAmountsAbove` (5000 by default) and customers listed in `DeclinedCustomerIds`. `GET /api/v1/payments/{orderId}` shows the outcome.
+- **Shipping** (`:5105`) creates a shipment with a tracking number. `GET /api/v1/shipments/{orderId}`.
+- **Broker UI:** RabbitMQ management at http://localhost:15672 (`oms` / `oms`). Each service has a queue, `.retry.N` queues and a `.dlq`.
+
 ## Running the services
 
 ```bash
-docker compose -f deploy/docker-compose/docker-compose.infra.yml up -d sqlserver redis
+docker compose -f deploy/docker-compose/docker-compose.infra.yml up -d sqlserver redis rabbitmq
 ```
 
 Each service runs in its own terminal:
@@ -137,13 +150,25 @@ dotnet run --project src/Services/Catalog/Catalog.Api --launch-profile http
 dotnet run --project src/Services/Inventory/Inventory.Api --launch-profile http
 ```
 
+```bash
+dotnet run --project src/Services/Payment/Payment.Api --launch-profile http
+```
+
+```bash
+dotnet run --project src/Services/Shipping/Shipping.Api --launch-profile http
+```
+
 | Service | Scalar UI | Requests file |
 |---|---|---|
 | Ordering | http://localhost:5101/scalar/v1 | [Ordering.Api.http](src/Services/Ordering/Ordering.Api/Ordering.Api.http) |
 | Catalog | http://localhost:5102/scalar/v1 | [Catalog.Api.http](src/Services/Catalog/Catalog.Api/Catalog.Api.http) |
 | Inventory | http://localhost:5103/scalar/v1 | [Inventory.Api.http](src/Services/Inventory/Inventory.Api/Inventory.Api.http) |
+| Payment | http://localhost:5104/scalar/v1 | n/a (message-driven; one read endpoint) |
+| Shipping | http://localhost:5105/scalar/v1 | n/a (message-driven; one read endpoint) |
 
-In Development each service creates its database (`Ordering`, `Catalog`, `Inventory`) and applies migrations on startup.
+In Development each service creates its database (`Ordering`, `Catalog`, `Inventory`, `Payment`, `Shipping`) and applies migrations on startup.
+
+To watch a whole order flow: stock a product in Inventory, place an order for it in Ordering, then poll `GET /api/v1/orders/{id}` until it reaches `Shipped`.
 
 ## Migrations
 
@@ -157,7 +182,7 @@ Ordering (Inventory is the same with `Inventory` in the paths):
 dotnet ef migrations add <Name> --project src/Services/Ordering/Ordering.Infrastructure --startup-project src/Services/Ordering/Ordering.Api --output-dir Persistence/Migrations
 ```
 
-Catalog:
+Catalog, Payment and Shipping (swap the service name):
 
 ```bash
 dotnet ef migrations add <Name> --project src/Services/Catalog/Catalog.Api --output-dir Data/Migrations
