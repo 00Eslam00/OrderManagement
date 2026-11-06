@@ -485,3 +485,6 @@ $RECYCLE.BIN/
 
 # Local secrets
 .env
+
+# Verify snapshot candidates (approved files are *.verified.*)
+*.received.*

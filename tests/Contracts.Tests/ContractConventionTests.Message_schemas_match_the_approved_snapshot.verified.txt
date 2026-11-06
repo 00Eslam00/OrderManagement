@@ -1,0 +1,47 @@
+﻿inventory.fulfill-stock.v1 (Command)
+  OrderId: Guid
+inventory.release-stock.v1 (Command)
+  OrderId: Guid
+inventory.reserve-stock.v1 (Command)
+  OrderId: Guid
+  Lines: IReadOnlyList<StockLine>
+    ProductId: Guid
+    Quantity: Int32
+inventory.stock-reservation-failed.v1 (Event)
+  OrderId: Guid
+  Code: String
+  Reason: String
+inventory.stock-reserved.v1 (Event)
+  OrderId: Guid
+payment.authorize-payment.v1 (Command)
+  OrderId: Guid
+  CustomerId: Guid
+  Amount: Decimal
+  Currency: String
+payment.payment-authorized.v1 (Event)
+  OrderId: Guid
+  PaymentId: Guid
+payment.payment-declined.v1 (Event)
+  OrderId: Guid
+  Reason: String
+payment.payment-refunded.v1 (Event)
+  OrderId: Guid
+  PaymentId: Guid
+payment.refund-payment.v1 (Command)
+  OrderId: Guid
+shipping.create-shipment.v1 (Command)
+  OrderId: Guid
+  CustomerId: Guid
+  Address: ShipmentAddress
+    Street: String
+    City: String
+    PostalCode: String
+    Country: String
+  Lines: IReadOnlyList<ShipmentLine>
+    ProductId: Guid
+    ProductName: String
+    Quantity: Int32
+shipping.shipment-created.v1 (Event)
+  OrderId: Guid
+  ShipmentId: Guid
+  TrackingNumber: String
