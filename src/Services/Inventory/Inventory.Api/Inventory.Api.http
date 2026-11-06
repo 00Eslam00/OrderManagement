@@ -1,0 +1,42 @@
+# Manual requests for the Inventory API (VS Code REST Client, Rider, Visual Studio).
+# Start SQL Server and the API first (see README). Run top to bottom.
+
+@baseUrl = http://localhost:5103
+@productId = 0193a6f0-0000-7000-8000-0000000000a1
+@orderId = 0193a6f0-0000-7000-8000-00000000f001
+
+### Start tracking stock (409 if it already exists)
+POST {{baseUrl}}/api/v1/stock
+Content-Type: application/json
+
+{ "productId": "{{productId}}", "initialQuantity": 10 }
+
+### Stock levels
+GET {{baseUrl}}/api/v1/stock/{{productId}}
+
+### Restock
+POST {{baseUrl}}/api/v1/stock/{{productId}}/restock
+Content-Type: application/json
+
+{ "quantity": 5 }
+
+### Reserve for an order (send twice: still one reservation)
+POST {{baseUrl}}/api/v1/reservations
+Content-Type: application/json
+
+{ "orderId": "{{orderId}}", "items": [ { "productId": "{{productId}}", "quantity": 3 } ] }
+
+### Over-reserve -> 409 Stock.Insufficient
+POST {{baseUrl}}/api/v1/reservations
+Content-Type: application/json
+
+{ "orderId": "0193a6f0-0000-7000-8000-00000000f002", "items": [ { "productId": "{{productId}}", "quantity": 1000 } ] }
+
+### Release (idempotent)
+DELETE {{baseUrl}}/api/v1/reservations/{{orderId}}
+
+### Fulfill (reserve again first) -> reduces on hand
+POST {{baseUrl}}/api/v1/reservations/{{orderId}}/fulfill
+
+### Health
+GET {{baseUrl}}/health
