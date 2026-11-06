@@ -57,13 +57,17 @@ public sealed class CqrsPipelineTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Failed_command_does_not_commit_unit_of_work()
+    public async Task Failed_command_discards_its_changes_instead_of_committing()
     {
         var result = await Sender.Send(new DeleteWidget(Guid.NewGuid()), TestContext.Current.CancellationToken);
 
         result.Error.ShouldBe(DeleteWidgetHandler.NotFound);
         _probe.Calls.ShouldBe(1);
         await _unitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
+
+        // A later save in the same scope (e.g. a message consumer recording its inbox entry) must not
+        // persist half-applied changes from the failed command.
+        _unitOfWork.Received(1).DiscardChanges();
     }
 
     [Fact]

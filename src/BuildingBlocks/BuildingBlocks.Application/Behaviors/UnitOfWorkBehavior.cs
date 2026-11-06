@@ -5,7 +5,10 @@ using MediatR;
 
 namespace BuildingBlocks.Application.Behaviors;
 
-/// <summary>Commits the unit of work after a command succeeds. Queries and failed commands never commit.</summary>
+/// <summary>
+/// Commits the unit of work after a command succeeds. A failed command's tracked changes are discarded, so a later
+/// save in the same scope can't persist them half-applied. Queries never commit.
+/// </summary>
 public sealed class UnitOfWorkBehavior<TRequest, TResponse>(IUnitOfWork unitOfWork)
     : IPipelineBehavior<TRequest, TResponse>
     where TRequest : IBaseCommand
@@ -19,6 +22,10 @@ public sealed class UnitOfWorkBehavior<TRequest, TResponse>(IUnitOfWork unitOfWo
         if (response.IsSuccess)
         {
             await unitOfWork.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            unitOfWork.DiscardChanges();
         }
 
         return response;
