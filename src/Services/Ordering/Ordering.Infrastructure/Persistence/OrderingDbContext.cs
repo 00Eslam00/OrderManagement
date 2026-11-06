@@ -1,7 +1,9 @@
 using BuildingBlocks.Application.Events;
 using BuildingBlocks.Persistence;
+using BuildingBlocks.Persistence.Messaging;
 using Microsoft.EntityFrameworkCore;
 using Ordering.Application.Abstractions;
+using Ordering.Application.Fulfillment;
 using Ordering.Domain.Orders;
 using Ordering.Infrastructure.ReadModel;
 
@@ -18,9 +20,12 @@ public sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> option
 
     public DbSet<IdempotencyRecord> IdempotencyRecords => Set<IdempotencyRecord>();
 
+    public DbSet<OrderFulfillmentSaga> Fulfillments => Set<OrderFulfillmentSaga>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.HasDefaultSchema(Schema);
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(OrderingDbContext).Assembly);
+        modelBuilder.AddMessagingTables();
     }
 }

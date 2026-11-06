@@ -1,6 +1,7 @@
 using BuildingBlocks.Application.Paging;
 using Microsoft.EntityFrameworkCore;
 using Ordering.Application.Abstractions;
+using Ordering.Application.Fulfillment;
 using Ordering.Application.Orders.Commands;
 using Ordering.Application.Orders.Queries;
 using Ordering.Domain.Orders;
@@ -9,10 +10,27 @@ namespace Ordering.Infrastructure.Persistence;
 
 internal sealed class OrderRepository(OrderingDbContext db) : IOrderRepository
 {
-    public Task<Order?> GetByIdAsync(OrderId id, CancellationToken cancellationToken = default) =>
-        db.Orders.FirstOrDefaultAsync(o => o.Id == id, cancellationToken);
+    /// <summary>FindAsync checks the change tracker first, so an order added in this unit of work is visible.</summary>
+    public async Task<Order?> GetByIdAsync(OrderId id, CancellationToken cancellationToken = default) =>
+        await db.Orders.FindAsync([id], cancellationToken).ConfigureAwait(false);
 
     public void Add(Order order) => db.Orders.Add(order);
+}
+
+internal sealed class FulfillmentSagaRepository(OrderingDbContext db) : IFulfillmentSagaRepository
+{
+    public async Task<OrderFulfillmentSaga?> GetAsync(Guid orderId, CancellationToken cancellationToken = default) =>
+        await db.Fulfillments.FindAsync([orderId], cancellationToken).ConfigureAwait(false);
+
+    public async Task<IReadOnlyList<OrderFulfillmentSaga>> GetPastDeadlineAsync(DateTimeOffset now, int max, CancellationToken cancellationToken = default) =>
+        await db.Fulfillments
+            .Where(s => s.DeadlineAt != null && s.DeadlineAt <= now)
+            .OrderBy(s => s.DeadlineAt)
+            .Take(max)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+    public void Add(OrderFulfillmentSaga saga) => db.Fulfillments.Add(saga);
 }
 
 internal sealed class IdempotencyStore(OrderingDbContext db) : IIdempotencyStore

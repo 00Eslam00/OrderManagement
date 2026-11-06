@@ -1,5 +1,8 @@
 using BuildingBlocks.Application.Abstractions;
+using BuildingBlocks.Contracts;
+using BuildingBlocks.Persistence.Messaging;
 using Microsoft.EntityFrameworkCore;
+using Ordering.Application.Fulfillment;
 using Ordering.Domain.Orders;
 
 namespace Ordering.IntegrationTests;
@@ -51,6 +54,53 @@ public sealed class OrderPersistenceTests(OrderingApiFactory factory)
 
         order.DomainEvents.ShouldBeEmpty();
         (await db.OrderSummaries.AsNoTracking().SingleAsync(s => s.OrderId == order.Id.Value, Ct)).Status.ShouldBe("Pending");
+    }
+
+    [Fact]
+    public async Task Placing_an_order_atomically_starts_its_saga_and_queues_the_stock_request()
+    {
+        var order = NewOrder();
+
+        await using (factory.CreateScope(out var db))
+        {
+            db.Orders.Add(order);
+            await db.SaveChangesAsync(Ct);
+        }
+
+        await using var scope = factory.CreateScope(out var readDb);
+        var saga = await readDb.Fulfillments.AsNoTracking().SingleAsync(s => s.OrderId == order.Id.Value, Ct);
+        saga.State.ShouldBe(FulfillmentState.AwaitingStock);
+        saga.DeadlineAt.ShouldNotBeNull();
+
+        var outbox = await readDb.Set<OutboxMessage>().AsNoTracking()
+            .SingleAsync(m => m.CorrelationId == order.Id.Value, Ct);
+        outbox.Type.ShouldBe("inventory.reserve-stock.v1");
+        outbox.Kind.ShouldBe(MessageKind.Command);
+        outbox.Payload.ShouldContain(order.Lines[0].ProductId.Value.ToString());
+        outbox.ProcessedAt.ShouldBeNull(); // the relay is off in this test host
+    }
+
+    [Fact]
+    public async Task Cancelling_persists_the_compensation_with_the_order_change()
+    {
+        var order = NewOrder();
+        await using (factory.CreateScope(out var db))
+        {
+            db.Orders.Add(order);
+            await db.SaveChangesAsync(Ct);
+        }
+
+        await using (factory.CreateScope(out var db))
+        {
+            var loaded = await db.Orders.SingleAsync(o => o.Id == order.Id, Ct);
+            loaded.Cancel("changed my mind", DateTimeOffset.UtcNow);
+            await db.SaveChangesAsync(Ct);
+        }
+
+        await using var scope = factory.CreateScope(out var readDb);
+        (await readDb.Fulfillments.AsNoTracking().SingleAsync(s => s.OrderId == order.Id.Value, Ct)).State.ShouldBe(FulfillmentState.Cancelled);
+        (await readDb.Set<OutboxMessage>().AsNoTracking().CountAsync(m => m.CorrelationId == order.Id.Value && m.Type == "inventory.release-stock.v1", Ct))
+            .ShouldBe(1);
     }
 
     [Fact]
