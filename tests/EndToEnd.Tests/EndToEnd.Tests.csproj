@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
+    <PackageReference Include="Testcontainers.MsSql" />
+    <PackageReference Include="Testcontainers.RabbitMq" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Every service has a top-level Program class; aliases keep them apart. -->
+    <ProjectReference Include="..\..\src\Services\Ordering\Ordering.Api\Ordering.Api.csproj" Aliases="ordering" />
+    <ProjectReference Include="..\..\src\Services\Inventory\Inventory.Api\Inventory.Api.csproj" Aliases="inventory" />
+    <ProjectReference Include="..\..\src\Services\Payment\Payment.Api\Payment.Api.csproj" Aliases="payment" />
+    <ProjectReference Include="..\..\src\Services\Shipping\Shipping.Api\Shipping.Api.csproj" Aliases="shipping" />
+  </ItemGroup>
+</Project>
