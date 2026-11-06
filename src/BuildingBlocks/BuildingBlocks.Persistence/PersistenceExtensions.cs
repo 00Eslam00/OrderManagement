@@ -25,6 +25,7 @@ public static class PersistenceExtensions
         });
 
         services.AddScoped<IUnitOfWork>(sp => sp.GetRequiredService<TContext>());
+        services.AddScoped<ServiceDbContext>(sp => sp.GetRequiredService<TContext>());
         services.AddHealthChecks().AddDbContextCheck<TContext>($"{schema}-db");
         return services;
     }
