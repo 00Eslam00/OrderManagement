@@ -1,0 +1,60 @@
+# Manual requests for the Ordering API. Works with VS Code REST Client, Rider, or Visual Studio.
+# Start infrastructure and the API first (see README), then run the requests top to bottom.
+
+@baseUrl = http://localhost:5101
+@customerId = 0193a6f0-0000-7000-8000-000000000001
+
+### Place an order (send it twice: the same Idempotency-Key and body return the same order)
+# @name place
+POST {{baseUrl}}/api/v1/orders
+Content-Type: application/json
+Idempotency-Key: demo-key-1
+
+{
+  "customerId": "{{customerId}}",
+  "shippingAddress": { "street": "1 Main St", "city": "Cairo", "postalCode": "11511", "country": "EG" },
+  "lines": [
+    { "productId": "0193a6f0-0000-7000-8000-0000000000a1", "productName": "Keyboard", "unitPrice": 49.99, "currency": "USD", "quantity": 2 },
+    { "productId": "0193a6f0-0000-7000-8000-0000000000a2", "productName": "Mouse", "unitPrice": 10.00, "currency": "USD", "quantity": 1 }
+  ]
+}
+
+### Get the order
+GET {{baseUrl}}/api/v1/orders/{{place.response.body.id}}
+
+### List the customer's orders (read model)
+GET {{baseUrl}}/api/v1/orders?customerId={{customerId}}&page=1&pageSize=10
+
+### Cancel it
+POST {{baseUrl}}/api/v1/orders/{{place.response.body.id}}/cancel
+Content-Type: application/json
+
+{ "reason": "Changed my mind" }
+
+### Cancel again -> 409 Order.InvalidTransition
+POST {{baseUrl}}/api/v1/orders/{{place.response.body.id}}/cancel
+Content-Type: application/json
+
+{ "reason": "Again" }
+
+### Validation errors -> 400 with field errors
+POST {{baseUrl}}/api/v1/orders
+Content-Type: application/json
+
+{ "customerId": "00000000-0000-0000-0000-000000000000", "shippingAddress": { "street": "", "city": "", "postalCode": "", "country": "" }, "lines": [] }
+
+### Domain rule -> 400 Order.MixedCurrencies
+POST {{baseUrl}}/api/v1/orders
+Content-Type: application/json
+
+{
+  "customerId": "{{customerId}}",
+  "shippingAddress": { "street": "1 Main St", "city": "Cairo", "postalCode": "11511", "country": "EG" },
+  "lines": [
+    { "productId": "0193a6f0-0000-7000-8000-0000000000b1", "productName": "A", "unitPrice": 1, "currency": "USD", "quantity": 1 },
+    { "productId": "0193a6f0-0000-7000-8000-0000000000b2", "productName": "B", "unitPrice": 1, "currency": "EUR", "quantity": 1 }
+  ]
+}
+
+### Health
+GET {{baseUrl}}/health
