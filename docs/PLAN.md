@@ -58,7 +58,7 @@ Application, ADRs for significant decisions, README updated.
 |---|---|---|
 | 0 ✅ | Foundations | Repo, building blocks, MediatR pipeline, architecture tests, docker-compose infra, CI |
 | 1 ✅ | Ordering core | Order aggregate + state machine, commands/queries, EF Core on SQL Server, read model, idempotent API |
-| 2 | Catalog & Inventory | Catalog with Redis caching; Inventory reservations with optimistic concurrency |
+| 2 ✅ | Catalog & Inventory | Catalog with Redis caching; Inventory reservations with optimistic concurrency |
 | 3 | RabbitMQ workflows | Contracts, outbox/inbox, retries + DLQ, order saga with compensation, Payment & Shipping services |
 | 4 | Kafka streaming | Topic design, envelope, outbox → Kafka, courier simulator, manual offset commits, replay |
 | 5 | Identity & Gateway | Custom Identity service (JWT + refresh tokens), YARP, policies, rate limiting |
