@@ -1,6 +1,6 @@
+using BuildingBlocks.Web;
 using MediatR;
 using Microsoft.AspNetCore.Mvc;
-using Ordering.Api.Infrastructure;
 using Ordering.Application.Orders.Commands;
 using Ordering.Application.Orders.Queries;
 

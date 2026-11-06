@@ -1,9 +1,10 @@
 using BuildingBlocks.Domain;
+using Microsoft.AspNetCore.Http;
 
-namespace Ordering.Api.Infrastructure;
+namespace BuildingBlocks.Web;
 
-/// <summary>Turns expected failures (<see cref="Error"/>) into RFC 9457 problem responses.</summary>
-internal static class ProblemMapping
+/// <summary>Turns expected failures (<see cref="Error"/>) into RFC 9457 problem responses carrying a machine-readable <c>code</c>.</summary>
+public static class ProblemMapping
 {
     public static IResult ToProblem(this Error error)
     {
@@ -29,5 +30,21 @@ internal static class ProblemMapping
         };
 
         return Results.Problem(statusCode: status, title: title, detail: error.Description, extensions: extensions);
+    }
+
+    /// <summary>Maps a result to <paramref name="onSuccess"/> or to a problem response.</summary>
+    public static IResult Match(this Result result, Func<IResult> onSuccess)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        ArgumentNullException.ThrowIfNull(onSuccess);
+        return result.IsSuccess ? onSuccess() : result.Error.ToProblem();
+    }
+
+    /// <summary>Maps a result to <paramref name="onSuccess"/> or to a problem response.</summary>
+    public static IResult Match<T>(this Result<T> result, Func<T, IResult> onSuccess)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        ArgumentNullException.ThrowIfNull(onSuccess);
+        return result.IsSuccess ? onSuccess(result.Value) : result.Error.ToProblem();
     }
 }

@@ -1,27 +1,28 @@
+using BuildingBlocks.Application.Abstractions;
 using Microsoft.AspNetCore.Diagnostics;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.Data.SqlClient;
-using Microsoft.EntityFrameworkCore;
 
-namespace Ordering.Api.Infrastructure;
+namespace BuildingBlocks.Web;
 
 /// <summary>
-/// Last line of defence for unexpected exceptions. Known database races become 409; everything else is a
-/// 500 with no internal details leaked. (The MediatR logging behavior has already logged the exception.)
+/// Last line of defence for exceptions. Known races become 409, bad requests keep their 4xx status, and
+/// everything else is a 500 with no internal details. The exception-handler middleware logs the exception.
 /// </summary>
-internal sealed class GlobalExceptionHandler(IProblemDetailsService problemDetails) : IExceptionHandler
+public sealed class GlobalExceptionHandler(IProblemDetailsService problemDetails) : IExceptionHandler
 {
-    // SQL Server: 2627 = unique constraint, 2601 = unique index.
-    private static readonly int[] UniqueViolationNumbers = [2627, 2601];
-
     public async ValueTask<bool> TryHandleAsync(HttpContext httpContext, Exception exception, CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(httpContext);
+
         var (status, code, detail) = exception switch
         {
-            DbUpdateConcurrencyException =>
+            ConcurrencyConflictException =>
                 (StatusCodes.Status409Conflict, "Concurrency.Conflict", "The resource was changed by another request. Reload and retry."),
-            DbUpdateException { InnerException: SqlException sql } when UniqueViolationNumbers.Contains(sql.Number) =>
+            UniqueConstraintViolationException =>
                 (StatusCodes.Status409Conflict, "Concurrency.Duplicate", "A concurrent request already created this resource. Retry to get its result."),
+            BadHttpRequestException bad =>
+                (bad.StatusCode, "Request.Invalid", "The request could not be read. Check the body and parameters."),
             _ =>
                 (StatusCodes.Status500InternalServerError, "Server.Error", "An unexpected error occurred."),
         };
