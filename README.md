@@ -18,7 +18,7 @@ test-first.
 dotnet test
 ```
 
-Docker must be running: integration and end-to-end tests start their own SQL Server, Redis and RabbitMQ containers.
+Docker must be running: integration and end-to-end tests start their own SQL Server, Redis, RabbitMQ and Kafka containers.
 
 ## Start local infrastructure
 
@@ -38,7 +38,7 @@ docker compose -f deploy/docker-compose/docker-compose.infra.yml up -d
 ## Repository layout
 
 ```
-src/BuildingBlocks/   shared kernel: Domain, Application (CQRS), Persistence (EF Core, outbox/inbox), Messaging (RabbitMQ), Web, Contracts (message attribute)
+src/BuildingBlocks/   shared kernel: Domain, Application (CQRS), Persistence (EF Core, outbox/inbox), Messaging (RabbitMQ), Streaming (Kafka), Web, Contracts (message attribute)
 src/Contracts/        versioned integration messages shared by the services
 src/Services/         Ordering, Inventory (Clean Architecture); Catalog, Payment, Shipping (single project)
 tests/                unit, integration, architecture and end-to-end tests
@@ -57,6 +57,7 @@ docs/                 plan and ADRs
 - **Persistence** (Phase 2): `ServiceDbContext` dispatches domain events before commit and translates EF/SQL errors into `ConcurrencyConflictException` / `UniqueConstraintViolationException`. `AddServiceDbContext<T>()` and `MigrateDatabaseAsync<T>()`.
 - **Web** (Phase 2): `AddServiceDefaults()` / `UseServiceDefaults()` (problem details, exception handler, OpenAPI + Scalar, `/health`), plus `result.Match(...)` and `error.ToProblem()`.
 - **Messaging** (Phase 3): `IMessageOutbox` (transactional outbox), `IIntegrationMessageHandler<T>`, and `AddRabbitMqMessaging<TContext>()`, which wires the outbox relay and an inbox-backed consumer with retry tiers and a dead-letter queue.
+- **Streaming** (Phase 4): `IMessageOutbox.Stream(event, key)` for durable stream events, `IStreamPublisher` for telemetry, and `AddKafkaStreaming<TContext>()`: outbox relay, plus a consumer that commits offsets only after processing, retries in place and dead-letters to `{topic}.dlt`.
 - Architecture tests enforce the dependency rule for every service
 
 ## Ordering service (Phase 1)
@@ -130,10 +131,28 @@ Customer cancel at any step ─► ReleaseStock (+ RefundPayment once paid)
 - **Shipping** (`:5105`) creates a shipment with a tracking number. `GET /api/v1/shipments/{orderId}`.
 - **Broker UI:** RabbitMQ management at http://localhost:15672 (`oms` / `oms`). Each service has a queue, `.retry.N` queues and a `.dlq`.
 
+## Event streaming over Kafka (Phase 4)
+
+Kafka carries ordered, replayable **streams**, keyed by order id, so each order's events stay in order ([ADR-0012](docs/adr/0012-kafka-event-streaming.md)):
+
+| Topic | Producer | Events |
+|---|---|---|
+| `order-events` | Ordering, via the outbox | `OrderPlaced`, then every `OrderStatusChanged` (StockReserved, Paid, Shipped, Delivered, Failed, Cancelled) |
+| `shipment-events` | Shipping, via the outbox | `ShipmentStatusChanged`: Created, PickedUp, InTransit, Delivered |
+| `shipment-locations` | Shipping, direct | `CourierLocationUpdated`: GPS position and progress (1-day retention) |
+
+- **Courier simulator:** Shipping moves each parcel from the warehouse to its address. It waits `Shipping:Courier:PickupDelay`, then moves `1/StepsToDeliver` of the route every `TickInterval`. `GET /api/v1/shipments/{orderId}` shows status, progress and position.
+- **Delivery:** Ordering consumes `shipment-events` and marks the order **Delivered**. The full lifecycle is now Pending, StockReserved, Paid, Shipped, Delivered.
+- **Safe consumption:**
+  - Offsets are committed only after an event's effects commit.
+  - Failures are retried in place, then sent to `{topic}.dlt`.
+  - A new consumer group replays from the beginning.
+- **Kafka UI:** http://localhost:8085 lets you browse topics, partitions and messages.
+
 ## Running the services
 
 ```bash
-docker compose -f deploy/docker-compose/docker-compose.infra.yml up -d sqlserver redis rabbitmq
+docker compose -f deploy/docker-compose/docker-compose.infra.yml up -d sqlserver redis rabbitmq kafka kafka-ui
 ```
 
 Each service runs in its own terminal:
@@ -168,7 +187,7 @@ dotnet run --project src/Services/Shipping/Shipping.Api --launch-profile http
 
 In Development each service creates its database (`Ordering`, `Catalog`, `Inventory`, `Payment`, `Shipping`) and applies migrations on startup.
 
-To watch a whole order flow: stock a product in Inventory, place an order for it in Ordering, then poll `GET /api/v1/orders/{id}` until it reaches `Shipped`.
+To watch a whole order flow: stock a product in Inventory, place an order for it in Ordering, then poll `GET /api/v1/orders/{id}`. It reaches `Shipped` within about a second and `Delivered` once the courier arrives (about 25 seconds with the default courier settings).
 
 ## Migrations
 
