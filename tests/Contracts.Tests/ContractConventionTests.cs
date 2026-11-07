@@ -38,6 +38,18 @@ public sealed partial class ContractConventionTests
     }
 
     [Fact]
+    public void Stream_topics_are_kebab_case_and_every_stream_event_is_keyed_by_order()
+    {
+        var streams = Registry.All.Where(d => d.IsStream).ToList();
+
+        streams.Count.ShouldBeGreaterThan(0);
+        streams.ShouldAllBe(d => TopicName().IsMatch(d.Topic!));
+
+        // The partition key is the order id, so every event about one order lands on one partition, in order.
+        streams.ShouldAllBe(d => d.Type.GetProperty("OrderId") != null);
+    }
+
+    [Fact]
     public void Command_names_live_with_the_service_that_handles_them()
     {
         // inventory.* commands go to Inventory, payment.* to Payment, etc. The namespace must match the name prefix.
@@ -58,7 +70,7 @@ public sealed partial class ContractConventionTests
         var schema = new StringBuilder();
         foreach (var descriptor in Registry.All.OrderBy(d => d.Name, StringComparer.Ordinal))
         {
-            schema.AppendLine(CultureInfo.InvariantCulture, $"{descriptor.Name} ({descriptor.Kind})");
+            schema.AppendLine(CultureInfo.InvariantCulture, $"{descriptor.Name} ({descriptor.Kind}{(descriptor.IsStream ? $" on topic {descriptor.Topic}" : string.Empty)})");
             Describe(descriptor.Type, schema, indent: "  ");
         }
 
@@ -84,4 +96,7 @@ public sealed partial class ContractConventionTests
 
     [GeneratedRegex(@"^[a-z]+\.[a-z]+(-[a-z]+)*\.v\d+$")]
     private static partial Regex WireName();
+
+    [GeneratedRegex("^[a-z]+(-[a-z]+)*$")]
+    private static partial Regex TopicName();
 }

@@ -22,5 +22,11 @@ public sealed class MessageAttribute(string name, MessageKind kind) : Attribute
 
     public int Version { get; init; } = 1;
 
+    /// <summary>
+    /// Set for stream events: the Kafka topic they are appended to, keyed so related events stay in order
+    /// (ADR-0012). Unset messages travel over RabbitMQ.
+    /// </summary>
+    public string? Topic { get; init; }
+
     public string FullName => $"{Name}.v{Version}";
 }

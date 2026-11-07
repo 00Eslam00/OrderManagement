@@ -31,6 +31,9 @@ internal sealed class RecordingOutbox : IMessageOutbox
 
     public void Send<TCommand>(TCommand message, Guid? correlationId = null)
         where TCommand : class => Messages.Add((message, "command", correlationId));
+
+    public void Stream<TEvent>(TEvent message, string partitionKey, Guid? correlationId = null)
+        where TEvent : class => Messages.Add((message, $"stream:{partitionKey}", correlationId));
 }
 
 public sealed class FulfillmentHandlerTests

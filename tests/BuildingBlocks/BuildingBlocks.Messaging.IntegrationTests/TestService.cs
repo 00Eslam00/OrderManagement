@@ -16,6 +16,9 @@ public sealed record Ping(Guid OrderId, string Text);
 [Message("tests.pong", MessageKind.Event)]
 public sealed record Pong(Guid OrderId, string Text);
 
+[Message("tests.widget-tracked", MessageKind.Event, Topic = "test-stream")]
+public sealed record WidgetTracked(Guid OrderId, int Sequence);
+
 /// <summary>Fails <see cref="FailTimes"/> times before succeeding.</summary>
 [Message("tests.flaky", MessageKind.Command)]
 public sealed record Flaky(Guid OrderId, int FailTimes);

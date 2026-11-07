@@ -13,11 +13,16 @@ internal sealed class RecordingOutbox : IMessageOutbox
 {
     public List<object> Published { get; } = [];
 
+    public List<(object Message, string Key)> Streamed { get; } = [];
+
     public void Publish<TEvent>(TEvent message, Guid? correlationId = null)
         where TEvent : class => Published.Add(message);
 
     public void Send<TCommand>(TCommand message, Guid? correlationId = null)
         where TCommand : class => throw new InvalidOperationException("Shipping only replies with events.");
+
+    public void Stream<TEvent>(TEvent message, string partitionKey, Guid? correlationId = null)
+        where TEvent : class => Streamed.Add((message, partitionKey));
 }
 
 public sealed class ShipmentTests

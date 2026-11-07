@@ -13,6 +13,12 @@ public sealed class OutboxMessage
 
     public MessageKind Kind { get; init; }
 
+    /// <summary>Kafka topic for stream events; null means the message goes to RabbitMQ.</summary>
+    public string? Topic { get; init; }
+
+    /// <summary>Kafka message key (e.g. the order id): equal keys share a partition and keep their order.</summary>
+    public string? PartitionKey { get; init; }
+
     public string Payload { get; init; } = string.Empty;
 
     public Guid? CorrelationId { get; init; }
@@ -54,11 +60,13 @@ public static class MessagingModel
             outbox.Property(m => m.Id).ValueGeneratedNever();
             outbox.Property(m => m.Type).HasMaxLength(200);
             outbox.Property(m => m.Kind).HasConversion<string>().HasMaxLength(10);
+            outbox.Property(m => m.Topic).HasMaxLength(100);
+            outbox.Property(m => m.PartitionKey).HasMaxLength(100);
             outbox.Property(m => m.TraceParent).HasMaxLength(100);
             outbox.Property(m => m.LastError).HasMaxLength(2000);
 
-            // The relay only ever scans pending messages, oldest first.
-            outbox.HasIndex(m => m.OccurredAt).HasFilter("[ProcessedAt] IS NULL");
+            // Each relay (RabbitMQ: Topic null, Kafka: Topic set) only scans its pending messages, oldest first.
+            outbox.HasIndex(m => new { m.Topic, m.OccurredAt }).HasFilter("[ProcessedAt] IS NULL");
         });
 
         modelBuilder.Entity<InboxMessage>(inbox =>

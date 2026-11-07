@@ -49,6 +49,38 @@ public sealed class MessagingTests(MessagingFixture fixture)
     }
 
     [Fact]
+    public async Task Stream_events_get_their_topic_and_key_in_the_outbox_and_never_reach_rabbitmq()
+    {
+        var orderId = Guid.NewGuid();
+
+        await using (var scope = fixture.Services.CreateAsyncScope())
+        {
+            scope.ServiceProvider.GetRequiredService<IMessageOutbox>().Stream(new WidgetTracked(orderId, 1), partitionKey: orderId.ToString());
+            await scope.ServiceProvider.GetRequiredService<TestDbContext>().SaveChangesAsync(Ct);
+        }
+
+        await Task.Delay(1000, Ct);
+        await using var check = fixture.Services.CreateAsyncScope();
+        var row = await check.ServiceProvider.GetRequiredService<TestDbContext>().Set<OutboxMessage>()
+            .SingleAsync(m => m.Payload.Contains(orderId.ToString()), Ct);
+        row.Topic.ShouldBe("test-stream");
+        row.PartitionKey.ShouldBe(orderId.ToString());
+        row.ProcessedAt.ShouldBeNull(); // left for the Kafka relay
+        fixture.PublishedEvents.ShouldNotContain(e => e.Body.Contains(orderId.ToString(), StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Stream_events_cannot_be_published_to_rabbitmq_and_broker_messages_cannot_be_streamed()
+    {
+        await using var scope = fixture.Services.CreateAsyncScope();
+        var outbox = scope.ServiceProvider.GetRequiredService<IMessageOutbox>();
+
+        Should.Throw<InvalidOperationException>(() => outbox.Publish(new WidgetTracked(Guid.NewGuid(), 1))).Message.ShouldContain(nameof(IMessageOutbox.Stream));
+        Should.Throw<InvalidOperationException>(() => outbox.Stream(new Pong(Guid.NewGuid(), "x"), "key")).Message.ShouldContain("no topic");
+        await Task.CompletedTask;
+    }
+
+    [Fact]
     public async Task Commands_are_handled_and_replies_inherit_correlation_and_causation()
     {
         var orderId = Guid.NewGuid();

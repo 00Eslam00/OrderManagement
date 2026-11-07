@@ -18,6 +18,9 @@ internal sealed class RecordingOutbox : IMessageOutbox
 
     public void Send<TCommand>(TCommand message, Guid? correlationId = null)
         where TCommand : class => throw new InvalidOperationException("Inventory only replies with events.");
+
+    public void Stream<TEvent>(TEvent message, string partitionKey, Guid? correlationId = null)
+        where TEvent : class => throw new InvalidOperationException("Not used by this service.");
 }
 
 public sealed class StockMessageHandlerTests

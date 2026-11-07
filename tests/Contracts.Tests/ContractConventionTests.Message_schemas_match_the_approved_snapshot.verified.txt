@@ -13,6 +13,19 @@ inventory.stock-reservation-failed.v1 (Event)
   Reason: String
 inventory.stock-reserved.v1 (Event)
   OrderId: Guid
+ordering.order-placed.v1 (Event on topic order-events)
+  OrderId: Guid
+  CustomerId: Guid
+  TotalAmount: Decimal
+  Currency: String
+  ItemCount: Int32
+  PlacedAt: DateTimeOffset
+ordering.order-status-changed.v1 (Event on topic order-events)
+  OrderId: Guid
+  CustomerId: Guid
+  Status: String
+  Reason: String
+  ChangedAt: DateTimeOffset
 payment.authorize-payment.v1 (Command)
   OrderId: Guid
   CustomerId: Guid
@@ -29,6 +42,13 @@ payment.payment-refunded.v1 (Event)
   PaymentId: Guid
 payment.refund-payment.v1 (Command)
   OrderId: Guid
+shipping.courier-location-updated.v1 (Event on topic shipment-locations)
+  OrderId: Guid
+  ShipmentId: Guid
+  Latitude: Double
+  Longitude: Double
+  Progress: Double
+  RecordedAt: DateTimeOffset
 shipping.create-shipment.v1 (Command)
   OrderId: Guid
   CustomerId: Guid
@@ -45,3 +65,9 @@ shipping.shipment-created.v1 (Event)
   OrderId: Guid
   ShipmentId: Guid
   TrackingNumber: String
+shipping.shipment-status-changed.v1 (Event on topic shipment-events)
+  OrderId: Guid
+  ShipmentId: Guid
+  TrackingNumber: String
+  Status: String
+  ChangedAt: DateTimeOffset

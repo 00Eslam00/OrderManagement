@@ -12,7 +12,7 @@ using RabbitMQ.Client;
 namespace BuildingBlocks.Messaging;
 
 /// <summary>
-/// Delivers committed outbox messages to RabbitMQ with publisher confirms, then marks them processed.
+/// Delivers committed RabbitMQ-bound outbox messages (no Kafka topic) with publisher confirms, then marks them processed.
 /// At-least-once: a crash between confirm and marking re-sends the message, which the receiving inbox ignores.
 /// Commands are published as mandatory, so a command whose queue doesn't exist yet stays in the outbox and is retried.
 /// </summary>
@@ -61,7 +61,7 @@ public sealed partial class OutboxRelay<TContext>(
         var db = scope.ServiceProvider.GetRequiredService<TContext>();
 
         var pending = await db.Set<OutboxMessage>()
-            .Where(m => m.ProcessedAt == null)
+            .Where(m => m.ProcessedAt == null && m.Topic == null)
             .OrderBy(m => m.OccurredAt)
             .Take(batchSize)
             .ToListAsync(cancellationToken)
