@@ -28,6 +28,12 @@ public static class DependencyInjection
             contractAssemblies: [typeof(Contracts.Inventory.ReserveStock).Assembly],
             handlerAssemblies: [typeof(Application.DependencyInjection).Assembly]);
 
+        // Kafka: appends order-events (via the outbox) and consumes shipment-events to mark orders Delivered.
+        services.AddKafkaStreaming<OrderingDbContext>(
+            ServiceName,
+            contractAssemblies: [typeof(Contracts.Inventory.ReserveStock).Assembly],
+            handlerAssemblies: [typeof(Application.DependencyInjection).Assembly]);
+
         services.AddOptions<FulfillmentOptions>().BindConfiguration(FulfillmentOptions.Section);
         services.AddOptions<FulfillmentTimeoutWorkerOptions>().BindConfiguration(FulfillmentTimeoutWorkerOptions.Section);
         services.AddHostedService<FulfillmentTimeoutWorker>();

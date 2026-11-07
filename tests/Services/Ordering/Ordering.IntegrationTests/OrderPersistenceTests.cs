@@ -72,12 +72,22 @@ public sealed class OrderPersistenceTests(OrderingApiFactory factory)
         saga.State.ShouldBe(FulfillmentState.AwaitingStock);
         saga.DeadlineAt.ShouldNotBeNull();
 
-        var outbox = await readDb.Set<OutboxMessage>().AsNoTracking()
-            .SingleAsync(m => m.CorrelationId == order.Id.Value, Ct);
-        outbox.Type.ShouldBe("inventory.reserve-stock.v1");
-        outbox.Kind.ShouldBe(MessageKind.Command);
-        outbox.Payload.ShouldContain(order.Lines[0].ProductId.Value.ToString());
-        outbox.ProcessedAt.ShouldBeNull(); // the relay is off in this test host
+        var rows = await readDb.Set<OutboxMessage>().AsNoTracking()
+            .Where(m => m.CorrelationId == order.Id.Value)
+            .ToListAsync(Ct);
+
+        // RabbitMQ command for the saga...
+        var command = rows.Where(m => m.Topic == null).ShouldHaveSingleItem();
+        command.Type.ShouldBe("inventory.reserve-stock.v1");
+        command.Kind.ShouldBe(MessageKind.Command);
+        command.Payload.ShouldContain(order.Lines[0].ProductId.Value.ToString());
+        command.ProcessedAt.ShouldBeNull(); // the relays are off in this test host
+
+        // ...and the Kafka stream event, keyed by order, in the same transaction.
+        var streamed = rows.Where(m => m.Topic != null).ShouldHaveSingleItem();
+        streamed.Type.ShouldBe("ordering.order-placed.v1");
+        streamed.Topic.ShouldBe("order-events");
+        streamed.PartitionKey.ShouldBe(order.Id.Value.ToString());
     }
 
     [Fact]

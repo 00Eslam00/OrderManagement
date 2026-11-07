@@ -54,6 +54,7 @@ public sealed class OrderingApiFactory : WebApplicationFactory<Program>, IAsyncL
 
         // HTTP and persistence only: no broker here (cross-service flows are covered by EndToEnd.Tests).
         builder.UseSetting("RabbitMq:Enabled", "false");
+        builder.UseSetting("Kafka:Enabled", "false");
         builder.UseSetting("Ordering:FulfillmentTimeouts:Enabled", "false");
     }
 }
