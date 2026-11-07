@@ -34,6 +34,8 @@ public sealed class LayerDependencyTests
     [
         "BuildingBlocks.Persistence",
         "BuildingBlocks.Web",
+        "BuildingBlocks.Messaging",
+        "BuildingBlocks.Streaming",
         "Microsoft.EntityFrameworkCore",
         "Microsoft.Data.SqlClient",
         "Microsoft.AspNetCore",
