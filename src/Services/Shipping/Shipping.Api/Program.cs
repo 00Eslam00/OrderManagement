@@ -1,5 +1,6 @@
 using BuildingBlocks.Persistence;
 using BuildingBlocks.Web;
+using Shipping.Api.Courier;
 using Shipping.Api.Data;
 using Shipping.Api.Features;
 
@@ -14,6 +15,15 @@ builder.Services.AddRabbitMqMessaging<ShippingDbContext>(
     "shipping",
     contractAssemblies: [typeof(Contracts.Shipping.CreateShipment).Assembly],
     handlerAssemblies: [typeof(Program).Assembly]);
+
+// Kafka: shipment status changes (via the outbox) and courier GPS (direct) for tracking and delivery.
+builder.Services.AddKafkaStreaming<ShippingDbContext>(
+    "shipping",
+    contractAssemblies: [typeof(Contracts.Shipping.CreateShipment).Assembly],
+    handlerAssemblies: [typeof(Program).Assembly]);
+
+builder.Services.AddOptions<CourierOptions>().BindConfiguration(CourierOptions.Section);
+builder.Services.AddHostedService<CourierSimulatorWorker>();
 
 var app = builder.Build();
 

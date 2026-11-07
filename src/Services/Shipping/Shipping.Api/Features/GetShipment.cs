@@ -15,10 +15,14 @@ public sealed record ShipmentDto(
     Guid OrderId,
     string TrackingNumber,
     string Status,
+    double Progress,
+    double CurrentLatitude,
+    double CurrentLongitude,
     string City,
     string Country,
     IReadOnlyList<ShipmentItemDto> Items,
-    DateTimeOffset CreatedAt);
+    DateTimeOffset CreatedAt,
+    DateTimeOffset? DeliveredAt);
 
 public sealed record GetShipment(Guid OrderId) : IQuery<ShipmentDto>;
 
@@ -35,10 +39,14 @@ internal sealed class GetShipmentHandler(ShippingDbContext db) : IQueryHandler<G
                 shipment.OrderId,
                 shipment.TrackingNumber,
                 shipment.Status.ToString(),
+                Math.Round(shipment.Progress, 4),
+                shipment.CurrentLatitude,
+                shipment.CurrentLongitude,
                 shipment.Address.City,
                 shipment.Address.Country,
                 [.. shipment.Items.Select(i => new ShipmentItemDto(i.ProductId, i.ProductName, i.Quantity))],
-                shipment.CreatedAt);
+                shipment.CreatedAt,
+                shipment.DeliveredAt);
     }
 }
 
@@ -50,7 +58,7 @@ internal static class ShipmentEndpoints
                 (await sender.Send(new GetShipment(orderId), ct)).Match(Results.Ok))
             .WithTags("Shipments")
             .WithName(nameof(GetShipment))
-            .WithSummary("The shipment and tracking number for an order")
+            .WithSummary("The shipment for an order: tracking number, courier status, progress and position")
             .Produces<ShipmentDto>()
             .ProducesProblem(StatusCodes.Status404NotFound);
 

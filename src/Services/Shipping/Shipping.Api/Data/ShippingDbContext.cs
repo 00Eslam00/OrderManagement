@@ -26,6 +26,7 @@ public sealed class ShippingDbContext(DbContextOptions<ShippingDbContext> option
         shipment.Property(s => s.TrackingNumber).HasMaxLength(20);
         shipment.HasIndex(s => s.TrackingNumber).IsUnique();
         shipment.Property(s => s.Status).HasConversion<string>().HasMaxLength(20);
+        shipment.HasIndex(s => s.Status); // the courier simulator scans undelivered parcels
         shipment.Property<byte[]>("RowVersion").IsRowVersion();
         shipment.Ignore(s => s.DomainEvents);
 
