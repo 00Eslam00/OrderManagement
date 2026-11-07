@@ -1,11 +1,7 @@
-using System.Collections.Concurrent;
-using System.Reflection;
 using System.Text.Json;
 using BuildingBlocks.Application.Messaging.Integration;
 using BuildingBlocks.Persistence;
 using BuildingBlocks.Persistence.Messaging;
-using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -28,19 +24,17 @@ public sealed class RabbitMqReadiness
 }
 
 /// <summary>
-/// Consumes the service queue. Each delivery runs in one database transaction: inbox check, handler, the handler's
-/// outbox replies, and the inbox record commit together, so a message's effects happen exactly once even though
-/// delivery is at-least-once. Failures move through the retry tiers, then to the dead-letter queue; messages that
+/// Consumes the service queue. Each delivery goes through <see cref="InboxProcessor{TContext}"/>, so a message's
+/// effects, replies and inbox record commit together and happen exactly once even though delivery is at-least-once. Failures move through the retry tiers, then to the dead-letter queue; messages that
 /// can't be understood (unknown type, bad JSON) go straight to the dead-letter queue.
 /// </summary>
 public sealed partial class RabbitMqConsumer<TContext>(
-    IServiceScopeFactory scopes,
+    InboxProcessor<TContext> inbox,
     RabbitMqConnection connection,
     MessageTypeRegistry registry,
     HandledMessageTypes handled,
     RabbitMqReadiness readiness,
     IOptions<RabbitMqOptions> options,
-    TimeProvider clock,
     ILogger<RabbitMqConsumer<TContext>> logger) : BackgroundService
     where TContext : ServiceDbContext
 {
@@ -131,7 +125,7 @@ public sealed partial class RabbitMqConsumer<TContext>(
                 Guid.TryParse(properties.CorrelationId, out var correlationId) ? correlationId : null,
                 Guid.TryParse(MessageHeaders.GetString(properties.Headers, MessageHeaders.CausationId), out var causationId) ? causationId : null);
 
-            await HandleInTransactionAsync(messageType, typeName, message, context, stoppingToken).ConfigureAwait(false);
+            await inbox.ProcessAsync(messageType, typeName, message, context, stoppingToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
@@ -145,35 +139,6 @@ public sealed partial class RabbitMqConsumer<TContext>(
         }
 
         await _consumeChannel.BasicAckAsync(delivery.DeliveryTag, multiple: false, CancellationToken.None).ConfigureAwait(false);
-    }
-
-    private async Task HandleInTransactionAsync(Type messageType, string typeName, object message, MessageContext context, CancellationToken cancellationToken)
-    {
-        await using var scope = scopes.CreateAsyncScope();
-        var services = scope.ServiceProvider;
-        services.GetRequiredService<IMessageContextAccessor>().Current = context;
-        var db = services.GetRequiredService<TContext>();
-
-        // The retrying execution strategy re-runs the whole transaction on transient SQL errors.
-        await db.Database.CreateExecutionStrategy().ExecuteAsync(
-            async ct =>
-            {
-                db.ChangeTracker.Clear();
-                await using var transaction = await db.Database.BeginTransactionAsync(ct).ConfigureAwait(false);
-
-                if (await db.Set<InboxMessage>().AsNoTracking().AnyAsync(m => m.MessageId == context.MessageId, ct).ConfigureAwait(false))
-                {
-                    LogDuplicate(logger, typeName, context.MessageId);
-                    return;
-                }
-
-                await HandlerInvoker.InvokeAsync(services, messageType, message, context, ct).ConfigureAwait(false);
-
-                db.Set<InboxMessage>().Add(new InboxMessage { MessageId = context.MessageId, Type = typeName, ProcessedAt = clock.GetUtcNow() });
-                await db.SaveChangesAsync(ct).ConfigureAwait(false);
-                await transaction.CommitAsync(ct).ConfigureAwait(false);
-            },
-            cancellationToken).ConfigureAwait(false);
     }
 
     private async Task RetryOrDeadLetterAsync(BasicDeliverEventArgs delivery, Exception exception)
@@ -238,31 +203,10 @@ public sealed partial class RabbitMqConsumer<TContext>(
         return text.Length > MaxHeaderLength ? text[..MaxHeaderLength] : text;
     }
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Skipping duplicate {Type} {MessageId}")]
-    private static partial void LogDuplicate(ILogger logger, string type, Guid messageId);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Handling {Type} failed; scheduling retry {Attempt}")]
     private static partial void LogRetrying(ILogger logger, Exception exception, string? type, int attempt);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Dead-lettering {Type}: {Reason}")]
     private static partial void LogDeadLettered(ILogger logger, Exception? exception, string? type, string reason);
-}
-
-/// <summary>Calls the <see cref="IIntegrationMessageHandler{TMessage}"/> for a runtime message type.</summary>
-internal static class HandlerInvoker
-{
-    private static readonly ConcurrentDictionary<Type, Func<IServiceProvider, object, MessageContext, CancellationToken, Task>> Invokers = new();
-
-    public static Task InvokeAsync(IServiceProvider services, Type messageType, object message, MessageContext context, CancellationToken cancellationToken) =>
-        Invokers.GetOrAdd(messageType, Build)(services, message, context, cancellationToken);
-
-    private static Func<IServiceProvider, object, MessageContext, CancellationToken, Task> Build(Type messageType) =>
-        typeof(HandlerInvoker)
-            .GetMethod(nameof(Invoke), BindingFlags.NonPublic | BindingFlags.Static)!
-            .MakeGenericMethod(messageType)
-            .CreateDelegate<Func<IServiceProvider, object, MessageContext, CancellationToken, Task>>();
-
-    private static Task Invoke<TMessage>(IServiceProvider services, object message, MessageContext context, CancellationToken cancellationToken)
-        where TMessage : class =>
-        services.GetRequiredService<IIntegrationMessageHandler<TMessage>>().Handle((TMessage)message, context, cancellationToken);
 }

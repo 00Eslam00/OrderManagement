@@ -25,27 +25,15 @@ public static class MessagingServiceCollectionExtensions
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(serviceName);
 
-        var registry = new MessageTypeRegistry(contractAssemblies);
-        services.TryAddSingleton(registry);
-        services.TryAddSingleton(TimeProvider.System);
-        services.TryAddScoped<IMessageContextAccessor, MessageContextAccessor>();
-        services.TryAddScoped<IMessageOutbox, EfMessageOutbox>();
+        services.TryAddSingleton(new MessageTypeRegistry(contractAssemblies));
+        var registry = (MessageTypeRegistry)services.Single(d => d.ServiceType == typeof(MessageTypeRegistry)).ImplementationInstance!;
 
-        var handled = new List<Type>();
-        var registrations =
-            from type in handlerAssemblies.SelectMany(a => a.DefinedTypes)
-            where type is { IsClass: true, IsAbstract: false, IsGenericTypeDefinition: false }
-            from contract in type.ImplementedInterfaces
-            where contract.IsGenericType && contract.GetGenericTypeDefinition() == typeof(IIntegrationMessageHandler<>)
-            select (contract, type);
-
-        foreach (var (contract, implementation) in registrations)
-        {
-            var messageType = contract.GetGenericArguments()[0];
-            registry.Describe(messageType); // fail fast at startup if the type isn't a [Message]
-            services.AddScoped(contract, implementation);
-            handled.Add(messageType);
-        }
+        // Stream events (with a Kafka topic) are consumed by the Kafka transport, not bound to RabbitMQ.
+        var handled = services.AddIntegrationMessageHandlers(registry, handlerAssemblies)
+            .Where(d => !d.IsStream)
+            .Select(d => d.Type)
+            .ToList();
+        services.TryAddSingleton<InboxProcessor<TContext>>();
 
         services.AddSingleton(new HandledMessageTypes(handled));
         services.AddOptions<RabbitMqOptions>()
