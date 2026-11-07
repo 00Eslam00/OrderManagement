@@ -5,8 +5,8 @@ using System.Text.Json;
 namespace EndToEnd.Tests;
 
 /// <summary>
-/// The Phase 3 acceptance tests: an order placed over HTTP is carried by the saga across four services through
-/// RabbitMQ, ending shipped, or failed with every completed step compensated.
+/// The acceptance tests: an order placed over HTTP is carried by the saga across four services through RabbitMQ and
+/// delivered by the courier stream over Kafka, or fails with every completed step compensated.
 /// </summary>
 public sealed class OrderWorkflowTests(SystemFixture system)
 {
@@ -72,14 +72,15 @@ public sealed class OrderWorkflowTests(SystemFixture system)
     }
 
     [Fact]
-    public async Task An_order_is_reserved_paid_shipped_and_fulfilled()
+    public async Task An_order_is_reserved_paid_shipped_fulfilled_and_delivered()
     {
         var keyboard = await StockProduct(10);
         var mouse = await StockProduct(10);
 
         var orderId = await PlaceOrder((keyboard, "Keyboard", 49.99m, 2), (mouse, "Mouse", 10m, 1));
 
-        var order = await WaitForOrder(orderId, "Shipped");
+        // Shipped by the saga over RabbitMQ, then Delivered by the courier's shipment-events stream over Kafka.
+        var order = await WaitForOrder(orderId, "Delivered");
         order.GetProperty("totalAmount").GetDecimal().ShouldBe(109.98m);
 
         var payment = await Get(system.Payment, $"/api/v1/payments/{orderId}");
@@ -89,11 +90,44 @@ public sealed class OrderWorkflowTests(SystemFixture system)
         var shipment = await Get(system.Shipping, $"/api/v1/shipments/{orderId}");
         shipment.GetProperty("trackingNumber").GetString()!.ShouldStartWith("OMS");
         shipment.GetProperty("items").GetArrayLength().ShouldBe(2);
+        shipment.GetProperty("status").GetString().ShouldBe("Delivered");
+        shipment.GetProperty("progress").GetDouble().ShouldBe(1);
 
         // FulfillStock is the saga's last command: the goods left the warehouse.
         var stock = await WaitForStock(keyboard, s => s.GetProperty("quantityOnHand").GetInt32() == 8, "the keyboards are fulfilled");
         stock.GetProperty("quantityReserved").GetInt32().ShouldBe(0);
     }
+
+    [Fact]
+    public async Task The_order_and_its_delivery_are_streamed_to_kafka_in_order()
+    {
+        var lamp = await StockProduct(5);
+        var orderId = await PlaceOrder((lamp, "Lamp", 25m, 1));
+        await WaitForOrder(orderId, "Delivered");
+        var key = orderId.ToString();
+
+        // order-events: the full lifecycle, in order, because every event for the order shares one partition.
+        var orderEvents = system.ReadStream("order-events", key, TimeSpan.FromSeconds(4)).Select(Envelope).ToList();
+        orderEvents[0].GetProperty("type").GetString().ShouldBe("ordering.order-placed.v1");
+        orderEvents.Skip(1).Select(e => e.GetProperty("payload").GetProperty("status").GetString())
+            .ShouldBe(["StockReserved", "Paid", "Shipped", "Delivered"]);
+
+        // shipment-events: the courier journey.
+        system.ReadStream("shipment-events", key, TimeSpan.FromSeconds(3))
+            .Select(r => Envelope(r).GetProperty("payload").GetProperty("status").GetString())
+            .ShouldBe(["Created", "PickedUp", "InTransit", "Delivered"]);
+
+        // shipment-locations: GPS telemetry, moving monotonically from the warehouse to the door.
+        var progress = system.ReadStream("shipment-locations", key, TimeSpan.FromSeconds(3))
+            .Select(r => Envelope(r).GetProperty("payload").GetProperty("progress").GetDouble())
+            .ToList();
+        progress[0].ShouldBe(0);
+        progress[^1].ShouldBe(1);
+        progress.ShouldBe(progress.Order());
+    }
+
+    private static JsonElement Envelope(Confluent.Kafka.ConsumeResult<string, byte[]> record) =>
+        JsonSerializer.Deserialize<JsonElement>(record.Message.Value);
 
     [Fact]
     public async Task An_order_for_more_than_is_in_stock_fails_without_charging()
@@ -145,7 +179,7 @@ public sealed class OrderWorkflowTests(SystemFixture system)
             while (DateTime.UtcNow < deadline)
             {
                 var status = (await Get(system.Ordering, $"/api/v1/orders/{id}")).GetProperty("status").GetString();
-                if (status is "Shipped" or "Failed")
+                if (status is "Delivered" or "Failed")
                 {
                     return status;
                 }
@@ -156,7 +190,7 @@ public sealed class OrderWorkflowTests(SystemFixture system)
             return "Stuck";
         }));
 
-        finals.Count(s => s == "Shipped").ShouldBe(3);
+        finals.Count(s => s == "Delivered").ShouldBe(3);
         finals.Count(s => s == "Failed").ShouldBe(5);
         await WaitForStock(hot, s => s.GetProperty("quantityOnHand").GetInt32() == 0 && s.GetProperty("quantityReserved").GetInt32() == 0, "all three units shipped");
     }
