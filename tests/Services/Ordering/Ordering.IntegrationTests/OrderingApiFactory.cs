@@ -56,5 +56,11 @@ public sealed class OrderingApiFactory : WebApplicationFactory<Program>, IAsyncL
         builder.UseSetting("RabbitMq:Enabled", "false");
         builder.UseSetting("Kafka:Enabled", "false");
         builder.UseSetting("Ordering:FulfillmentTimeouts:Enabled", "false");
+
+        // Trust tokens minted by TestTokens, exactly as the services trust the Identity service.
+        foreach (var (key, value) in TestSupport.TestTokens.Instance.ServiceSettings)
+        {
+            builder.UseSetting(key, value);
+        }
     }
 }

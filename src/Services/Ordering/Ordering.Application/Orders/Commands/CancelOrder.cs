@@ -1,3 +1,4 @@
+using BuildingBlocks.Application.Abstractions;
 using BuildingBlocks.Application.Messaging;
 using BuildingBlocks.Domain;
 using FluentValidation;
@@ -17,14 +18,15 @@ internal sealed class CancelOrderValidator : AbstractValidator<CancelOrder>
     }
 }
 
-internal sealed class CancelOrderHandler(IOrderRepository orders, TimeProvider clock) : ICommandHandler<CancelOrder>
+/// <summary>Customers cancel their own orders; support staff may cancel any. Others' orders look missing.</summary>
+internal sealed class CancelOrderHandler(IOrderRepository orders, TimeProvider clock, ICurrentUser user) : ICommandHandler<CancelOrder>
 {
     public async Task<Result> Handle(CancelOrder request, CancellationToken cancellationToken)
     {
         var id = new OrderId(request.OrderId);
         var order = await orders.GetByIdAsync(id, cancellationToken).ConfigureAwait(false);
 
-        return order is null
+        return order is null || !user.CanAccess(order.CustomerId.Value)
             ? OrderErrors.NotFound(id)
             : order.Cancel(request.Reason, clock.GetUtcNow());
     }

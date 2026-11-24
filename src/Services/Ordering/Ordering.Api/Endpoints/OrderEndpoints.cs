@@ -1,3 +1,4 @@
+using BuildingBlocks.Application.Abstractions;
 using BuildingBlocks.Web;
 using MediatR;
 using Microsoft.AspNetCore.Mvc;
@@ -6,7 +7,8 @@ using Ordering.Application.Orders.Queries;
 
 namespace Ordering.Api.Endpoints;
 
-internal sealed record PlaceOrderRequest(Guid CustomerId, ShippingAddressDto ShippingAddress, IReadOnlyList<PlaceOrderLine> Lines);
+/// <summary>The customer is the caller (JWT <c>sub</c>), never a field the client could forge.</summary>
+internal sealed record PlaceOrderRequest(ShippingAddressDto ShippingAddress, IReadOnlyList<PlaceOrderLine> Lines);
 
 internal sealed record PlaceOrderResponse(Guid Id);
 
@@ -36,7 +38,7 @@ internal static class OrderEndpoints
 
         orders.MapGet("/", GetCustomerOrders)
             .WithName(nameof(GetCustomerOrders))
-            .WithSummary("List a customer's orders, newest first (served from the read model)")
+            .WithSummary("List your orders, newest first (staff: pass customerId). Served from the read model")
             .ProducesValidationProblem();
 
         orders.MapPost("/{id:guid}/cancel", CancelOrder)
@@ -53,10 +55,11 @@ internal static class OrderEndpoints
     private static async Task<IResult> PlaceOrder(
         PlaceOrderRequest request,
         [FromHeader(Name = "Idempotency-Key")] string? idempotencyKey,
+        ICurrentUser user,
         ISender sender,
         CancellationToken cancellationToken)
     {
-        var command = new PlaceOrder(request.CustomerId, request.ShippingAddress, request.Lines ?? [], idempotencyKey);
+        var command = new PlaceOrder(user.Id!.Value, request.ShippingAddress, request.Lines ?? [], idempotencyKey);
         var result = await sender.Send(command, cancellationToken);
 
         return result.IsSuccess
@@ -71,7 +74,7 @@ internal static class OrderEndpoints
     }
 
     private static async Task<IResult> GetCustomerOrders(
-        Guid customerId,
+        Guid? customerId,
         ISender sender,
         CancellationToken cancellationToken,
         int page = 1,

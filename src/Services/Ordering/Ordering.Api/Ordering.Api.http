@@ -2,16 +2,28 @@
 # Start infrastructure and the API first (see README), then run the requests top to bottom.
 
 @baseUrl = http://localhost:5101
-@customerId = 0193a6f0-0000-7000-8000-000000000001
+
+### Register a customer (409 on reruns is fine)
+POST http://localhost:5106/api/v1/auth/register
+Content-Type: application/json
+
+{ "email": "ada@example.com", "password": "Str0ng_Passw0rd!", "fullName": "Ada Lovelace" }
+
+### Log in (Identity service). Tokens last 15 minutes; rerun this when requests start returning 401.
+# @name login
+POST http://localhost:5106/api/v1/auth/login
+Content-Type: application/json
+
+{ "email": "ada@example.com", "password": "Str0ng_Passw0rd!" }
 
 ### Place an order (send it twice: the same Idempotency-Key and body return the same order)
 # @name place
 POST {{baseUrl}}/api/v1/orders
+Authorization: Bearer {{login.response.body.accessToken}}
 Content-Type: application/json
 Idempotency-Key: demo-key-1
 
 {
-  "customerId": "{{customerId}}",
   "shippingAddress": { "street": "1 Main St", "city": "Cairo", "postalCode": "11511", "country": "EG" },
   "lines": [
     { "productId": "0193a6f0-0000-7000-8000-0000000000a1", "productName": "Keyboard", "unitPrice": 49.99, "currency": "USD", "quantity": 2 },
@@ -21,34 +33,39 @@ Idempotency-Key: demo-key-1
 
 ### Get the order
 GET {{baseUrl}}/api/v1/orders/{{place.response.body.id}}
+Authorization: Bearer {{login.response.body.accessToken}}
 
 ### List the customer's orders (read model)
-GET {{baseUrl}}/api/v1/orders?customerId={{customerId}}&page=1&pageSize=10
+GET {{baseUrl}}/api/v1/orders?page=1&pageSize=10
+Authorization: Bearer {{login.response.body.accessToken}}
 
 ### Cancel it
 POST {{baseUrl}}/api/v1/orders/{{place.response.body.id}}/cancel
+Authorization: Bearer {{login.response.body.accessToken}}
 Content-Type: application/json
 
 { "reason": "Changed my mind" }
 
 ### Cancel again -> 409 Order.InvalidTransition
 POST {{baseUrl}}/api/v1/orders/{{place.response.body.id}}/cancel
+Authorization: Bearer {{login.response.body.accessToken}}
 Content-Type: application/json
 
 { "reason": "Again" }
 
 ### Validation errors -> 400 with field errors
 POST {{baseUrl}}/api/v1/orders
+Authorization: Bearer {{login.response.body.accessToken}}
 Content-Type: application/json
 
-{ "customerId": "00000000-0000-0000-0000-000000000000", "shippingAddress": { "street": "", "city": "", "postalCode": "", "country": "" }, "lines": [] }
+{ "shippingAddress": { "street": "", "city": "", "postalCode": "", "country": "" }, "lines": [] }
 
 ### Domain rule -> 400 Order.MixedCurrencies
 POST {{baseUrl}}/api/v1/orders
+Authorization: Bearer {{login.response.body.accessToken}}
 Content-Type: application/json
 
 {
-  "customerId": "{{customerId}}",
   "shippingAddress": { "street": "1 Main St", "city": "Cairo", "postalCode": "11511", "country": "EG" },
   "lines": [
     { "productId": "0193a6f0-0000-7000-8000-0000000000b1", "productName": "A", "unitPrice": 1, "currency": "USD", "quantity": 1 },
