@@ -12,6 +12,8 @@ public sealed class ProblemMappingTests
     [InlineData(ErrorType.NotFound, StatusCodes.Status404NotFound)]
     [InlineData(ErrorType.Conflict, StatusCodes.Status409Conflict)]
     [InlineData(ErrorType.Failure, StatusCodes.Status422UnprocessableEntity)]
+    [InlineData(ErrorType.Forbidden, StatusCodes.Status403Forbidden)]
+    [InlineData(ErrorType.Unauthorized, StatusCodes.Status401Unauthorized)]
     public void Maps_error_type_to_status_code_with_code_and_detail(ErrorType type, int expectedStatus)
     {
         var error = new Error("Thing.Broken", "The thing is broken.", type);

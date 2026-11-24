@@ -56,6 +56,8 @@ public sealed class ResultTests
         Error.NotFound("c", "d").Type.ShouldBe(ErrorType.NotFound);
         Error.Conflict("c", "d").Type.ShouldBe(ErrorType.Conflict);
         Error.Failure("c", "d").Type.ShouldBe(ErrorType.Failure);
+        Error.Forbidden("c", "d").Type.ShouldBe(ErrorType.Forbidden);
+        Error.Unauthorized("c", "d").Type.ShouldBe(ErrorType.Unauthorized);
     }
 
     [Fact]

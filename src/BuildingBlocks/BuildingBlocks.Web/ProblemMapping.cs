@@ -25,6 +25,8 @@ public static class ProblemMapping
             ErrorType.Validation => (StatusCodes.Status400BadRequest, "Bad Request"),
             ErrorType.NotFound => (StatusCodes.Status404NotFound, "Not Found"),
             ErrorType.Conflict => (StatusCodes.Status409Conflict, "Conflict"),
+            ErrorType.Forbidden => (StatusCodes.Status403Forbidden, "Forbidden"),
+            ErrorType.Unauthorized => (StatusCodes.Status401Unauthorized, "Unauthorized"),
             ErrorType.Failure => (StatusCodes.Status422UnprocessableEntity, "Unprocessable Entity"),
             _ => (StatusCodes.Status500InternalServerError, "Server Error"),
         };

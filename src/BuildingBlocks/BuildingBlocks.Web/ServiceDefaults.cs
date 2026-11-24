@@ -17,6 +17,7 @@ public static class ServiceDefaults
         builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
         builder.Services.AddOpenApi();
         builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
+        builder.Services.AddServiceAuthentication();
         return builder;
     }
 
@@ -27,14 +28,16 @@ public static class ServiceDefaults
 
         app.UseExceptionHandler();
         app.UseStatusCodePages();
+        app.UseAuthentication();
+        app.UseAuthorization();
 
         if (!app.Environment.IsProduction())
         {
-            app.MapOpenApi();
-            app.MapScalarApiReference(o => o.WithTitle(apiTitle));
+            app.MapOpenApi().AllowAnonymous();
+            app.MapScalarApiReference(o => o.WithTitle(apiTitle)).AllowAnonymous();
         }
 
-        app.MapHealthChecks("/health");
+        app.MapHealthChecks("/health").AllowAnonymous();
         return app;
     }
 }
