@@ -6,6 +6,7 @@
     <PackageReference Include="Testcontainers.Kafka" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="..\TestSupport\TestSupport.csproj" />
     <!-- Every service has a top-level Program class; aliases keep them apart. -->
     <ProjectReference Include="..\..\src\Services\Ordering\Ordering.Api\Ordering.Api.csproj" Aliases="ordering" />
     <ProjectReference Include="..\..\src\Services\Inventory\Inventory.Api\Inventory.Api.csproj" Aliases="inventory" />

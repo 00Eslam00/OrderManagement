@@ -9,7 +9,9 @@ using Confluent.Kafka;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.SqlClient;
+using System.Net.Http.Headers;
 using Microsoft.Extensions.DependencyInjection;
+using TestSupport;
 using Testcontainers.Kafka;
 using Testcontainers.MsSql;
 using Testcontainers.RabbitMq;
@@ -46,6 +48,9 @@ public sealed class SystemFixture : IAsyncLifetime
     private readonly KafkaContainer _kafka = new KafkaBuilder().WithImage("confluentinc/cp-kafka:7.5.0").Build();
     private readonly List<IAsyncDisposable> _hosts = [];
 
+    /// <summary>The customer the Ordering client acts as (orders are placed by the token's subject).</summary>
+    public Guid CustomerId { get; } = Guid.NewGuid();
+
     public HttpClient Ordering { get; private set; } = null!;
 
     public HttpClient Inventory { get; private set; } = null!;
@@ -58,19 +63,19 @@ public sealed class SystemFixture : IAsyncLifetime
     {
         await Task.WhenAll(_sqlServer.StartAsync(), _rabbit.StartAsync(), _kafka.StartAsync());
 
-        Ordering = await Start<ordering::Program>("Ordering", new()
+        Ordering = await Start<ordering::Program>("Ordering", TestTokens.Instance.Customer(CustomerId), new()
         {
             ["Ordering:FulfillmentTimeouts:Interval"] = "00:00:01",
         });
-        Inventory = await Start<inventory::Program>("Inventory", new()
+        Inventory = await Start<inventory::Program>("Inventory", TestTokens.Instance.Admin(), new()
         {
             ["Inventory:ExpiryWorker:Enabled"] = "false",
         });
-        Payment = await Start<payment::Program>("Payment", new()
+        Payment = await Start<payment::Program>("Payment", TestTokens.Instance.Support(), new()
         {
             ["Payment:Gateway:DeclineAmountsAbove"] = CardLimit.ToString(System.Globalization.CultureInfo.InvariantCulture),
         });
-        Shipping = await Start<shipping::Program>("Shipping", new()
+        Shipping = await Start<shipping::Program>("Shipping", TestTokens.Instance.Support(), new()
         {
             // Fast couriers: pickup after half a second, three moves to the door.
             ["Shipping:Courier:TickInterval"] = "00:00:00.200",
@@ -117,9 +122,15 @@ public sealed class SystemFixture : IAsyncLifetime
         return results;
     }
 
-    private async Task<HttpClient> Start<TProgram>(string service, Dictionary<string, string?> settings)
+    /// <summary>Starts a service that trusts test tokens, with a client authenticated by <paramref name="token"/>.</summary>
+    private async Task<HttpClient> Start<TProgram>(string service, string token, Dictionary<string, string?> settings)
         where TProgram : class
     {
+        foreach (var (key, value) in TestTokens.Instance.ServiceSettings)
+        {
+            settings[key] = value;
+        }
+
         settings[$"ConnectionStrings:{service}"] = new SqlConnectionStringBuilder(_sqlServer.GetConnectionString()) { InitialCatalog = service }.ConnectionString;
         settings["ConnectionStrings:RabbitMq"] = _rabbit.GetConnectionString();
         settings["Database:ApplyMigrationsOnStartup"] = "true";
@@ -134,6 +145,7 @@ public sealed class SystemFixture : IAsyncLifetime
         var host = new ServiceHost<TProgram>(settings);
         _hosts.Add(host);
         var client = host.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
 
         // Don't start testing until the service's queue exists and is being consumed.
         await host.Services.GetRequiredService<RabbitMqReadiness>().Ready.WaitAsync(TimeSpan.FromSeconds(60));

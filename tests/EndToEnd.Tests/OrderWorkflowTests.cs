@@ -24,7 +24,6 @@ public sealed class OrderWorkflowTests(SystemFixture system)
     {
         var response = await system.Ordering.PostAsJsonAsync("/api/v1/orders", new
         {
-            customerId = Guid.NewGuid(),
             shippingAddress = new { street = "1 Main St", city = "Cairo", postalCode = "11511", country = "EG" },
             lines = lines.Select(l => new { productId = l.ProductId, productName = l.Name, unitPrice = l.Price, currency = "USD", quantity = l.Quantity }),
         }, Ct);
