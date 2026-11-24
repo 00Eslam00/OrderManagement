@@ -1,3 +1,4 @@
+using BuildingBlocks.Application.Abstractions;
 using BuildingBlocks.Application.Messaging;
 using BuildingBlocks.Domain;
 using BuildingBlocks.Web;
@@ -20,12 +21,16 @@ public sealed record PaymentDto(
 
 public sealed record GetPayment(Guid OrderId) : IQuery<PaymentDto>;
 
-internal sealed class GetPaymentHandler(PaymentDbContext db) : IQueryHandler<GetPayment, PaymentDto>
+/// <summary>Customers see payments for their own orders only; others look missing. Staff see all.</summary>
+internal sealed class GetPaymentHandler(PaymentDbContext db, ICurrentUser user) : IQueryHandler<GetPayment, PaymentDto>
 {
     public async Task<Result<PaymentDto>> Handle(GetPayment request, CancellationToken cancellationToken)
     {
+        var isStaff = user.IsStaff();
+        var userId = user.Id;
         var payment = await db.Payments.AsNoTracking()
             .Where(p => p.OrderId == request.OrderId)
+            .Where(p => isStaff || p.CustomerId == userId)
             .Select(p => new PaymentDto(p.Id, p.OrderId, p.Amount, p.Currency, p.Status.ToString(), p.DeclineReason, p.CreatedAt, p.UpdatedAt))
             .FirstOrDefaultAsync(cancellationToken);
 

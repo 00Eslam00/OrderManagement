@@ -44,6 +44,7 @@ internal static class GetProductEndpoint
     public static void Map(RouteGroupBuilder products) =>
         products.MapGet("/{id:guid}", async (Guid id, ISender sender, CancellationToken ct) =>
                 (await sender.Send(new GetProduct(id), ct)).Match(Results.Ok))
+            .AllowAnonymous() // public browsing
             .WithName(nameof(GetProduct))
             .WithSummary("Get a product (cached)")
             .Produces<ProductDto>()

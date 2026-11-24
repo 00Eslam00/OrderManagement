@@ -44,5 +44,10 @@ public sealed class CatalogApiFactory : WebApplicationFactory<Program>, IAsyncLi
         builder.UseSetting("ConnectionStrings:Catalog", sql);
         builder.UseSetting("ConnectionStrings:Redis", _redis.GetConnectionString());
         builder.UseSetting("Database:ApplyMigrationsOnStartup", "true");
+        // Trust tokens minted by TestTokens, exactly as the services trust the Identity service.
+        foreach (var (key, value) in TestSupport.TestTokens.Instance.ServiceSettings)
+        {
+            builder.UseSetting(key, value);
+        }
     }
 }

@@ -1,3 +1,4 @@
+using BuildingBlocks.Application.Abstractions;
 using BuildingBlocks.Application.Messaging;
 using BuildingBlocks.Domain;
 using BuildingBlocks.Web;
@@ -26,13 +27,14 @@ public sealed record ShipmentDto(
 
 public sealed record GetShipment(Guid OrderId) : IQuery<ShipmentDto>;
 
-internal sealed class GetShipmentHandler(ShippingDbContext db) : IQueryHandler<GetShipment, ShipmentDto>
+/// <summary>Customers track their own shipments only; others look missing. Staff see all.</summary>
+internal sealed class GetShipmentHandler(ShippingDbContext db, ICurrentUser user) : IQueryHandler<GetShipment, ShipmentDto>
 {
     public async Task<Result<ShipmentDto>> Handle(GetShipment request, CancellationToken cancellationToken)
     {
         var shipment = await db.Shipments.AsNoTracking().FirstOrDefaultAsync(s => s.OrderId == request.OrderId, cancellationToken);
 
-        return shipment is null
+        return shipment is null || !user.CanAccess(shipment.CustomerId)
             ? ShipmentErrors.NotFound(request.OrderId)
             : new ShipmentDto(
                 shipment.Id,

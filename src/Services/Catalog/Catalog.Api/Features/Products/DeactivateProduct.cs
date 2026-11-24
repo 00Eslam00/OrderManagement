@@ -35,6 +35,7 @@ internal static class DeactivateProductEndpoint
     public static void Map(RouteGroupBuilder products) =>
         products.MapDelete("/{id:guid}", async (Guid id, ISender sender, CancellationToken ct) =>
                 (await sender.Send(new DeactivateProduct(id), ct)).Match(Results.NoContent))
+            .RequireAuthorization(AuthorizationPolicies.Admin)
             .WithName(nameof(DeactivateProduct))
             .WithSummary("Deactivate (soft-delete) a product")
             .Produces(StatusCodes.Status204NoContent)

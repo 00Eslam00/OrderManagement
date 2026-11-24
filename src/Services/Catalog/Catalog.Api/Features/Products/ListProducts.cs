@@ -58,6 +58,7 @@ internal static class ListProductsEndpoint
     public static void Map(RouteGroupBuilder products) =>
         products.MapGet("/", async (ISender sender, CancellationToken ct, string? search, bool includeInactive = false, int page = 1, int pageSize = 20) =>
                 (await sender.Send(new ListProducts(search, includeInactive, page, pageSize), ct)).Match(Results.Ok))
+            .AllowAnonymous() // public browsing
             .WithName(nameof(ListProducts))
             .WithSummary("Search products by name or exact SKU, ordered by name")
             .Produces<PagedResult<ProductDto>>()

@@ -49,6 +49,7 @@ internal static class CreateProductEndpoint
     public static void Map(RouteGroupBuilder products) =>
         products.MapPost("/", async (CreateProduct command, ISender sender, CancellationToken ct) =>
                 (await sender.Send(command, ct)).Match(id => Results.Created($"{ProductEndpoints.Route}/{id}", new { id })))
+            .RequireAuthorization(AuthorizationPolicies.Admin)
             .WithName(nameof(CreateProduct))
             .WithSummary("Add a product to the catalog")
             .ProducesValidationProblem()

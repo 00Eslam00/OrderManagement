@@ -14,7 +14,8 @@ internal static class InventoryEndpoints
 {
     public static IEndpointRouteBuilder MapInventoryEndpoints(this IEndpointRouteBuilder app)
     {
-        var stock = app.MapGroup("/api/v1/stock").WithTags("Stock");
+        // Operations API: admins only. Customers never touch stock directly; the order saga does, over RabbitMQ.
+        var stock = app.MapGroup("/api/v1/stock").WithTags("Stock").RequireAuthorization(AuthorizationPolicies.Admin);
 
         stock.MapPost("/", async (CreateStockRequest request, ISender sender, CancellationToken ct) =>
                 (await sender.Send(new CreateStockItem(request.ProductId, request.InitialQuantity), ct))
@@ -42,7 +43,7 @@ internal static class InventoryEndpoints
 
         // Reservations are driven by the order saga over RabbitMQ from Phase 3; these endpoints expose the same
         // commands for operations and testing.
-        var reservations = app.MapGroup("/api/v1/reservations").WithTags("Reservations");
+        var reservations = app.MapGroup("/api/v1/reservations").WithTags("Reservations").RequireAuthorization(AuthorizationPolicies.Admin);
 
         reservations.MapPost("/", async (ReserveStockRequest request, ISender sender, CancellationToken ct) =>
                 (await sender.Send(new ReserveStock(request.OrderId, request.Items ?? []), ct)).Match(Results.NoContent))

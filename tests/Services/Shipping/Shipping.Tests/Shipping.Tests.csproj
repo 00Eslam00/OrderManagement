@@ -4,6 +4,7 @@
     <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="..\..\..\TestSupport\TestSupport.csproj" />
     <ProjectReference Include="..\..\..\..\src\Services\Shipping\Shipping.Api\Shipping.Api.csproj" />
   </ItemGroup>
 </Project>

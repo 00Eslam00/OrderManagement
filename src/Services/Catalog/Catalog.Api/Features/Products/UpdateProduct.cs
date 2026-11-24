@@ -55,6 +55,7 @@ internal static class UpdateProductEndpoint
     public static void Map(RouteGroupBuilder products) =>
         products.MapPut("/{id:guid}", async (Guid id, UpdateProductRequest body, ISender sender, CancellationToken ct) =>
                 (await sender.Send(new UpdateProduct(id, body.Name, body.Description, body.Price, body.Currency), ct)).Match(Results.NoContent))
+            .RequireAuthorization(AuthorizationPolicies.Admin)
             .WithName(nameof(UpdateProduct))
             .WithSummary("Replace a product's name, description and price")
             .Produces(StatusCodes.Status204NoContent)

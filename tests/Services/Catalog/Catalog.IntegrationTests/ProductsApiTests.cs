@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using BuildingBlocks.Application.Paging;
@@ -6,6 +7,7 @@ using Catalog.Api.Features.Products;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.DependencyInjection;
+using TestSupport;
 
 namespace Catalog.IntegrationTests;
 
@@ -13,7 +15,13 @@ public sealed class ProductsApiTests(CatalogApiFactory factory)
 {
     private const string Products = "/api/v1/products";
 
-    private readonly HttpClient _client = factory.CreateClient();
+    private readonly HttpClient _client = AsAdmin(factory.CreateClient());
+
+    private static HttpClient AsAdmin(HttpClient client)
+    {
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", TestTokens.Instance.Admin());
+        return client;
+    }
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -49,6 +57,32 @@ public sealed class ProductsApiTests(CatalogApiFactory factory)
         product!.Sku.ShouldBe(sku.ToUpperInvariant());
         product.Currency.ShouldBe("USD");
         product.IsActive.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task Anyone_can_browse_the_catalog_without_signing_in()
+    {
+        var id = await Create(name: "Public Lamp");
+        var anonymous = factory.CreateClient();
+
+        (await anonymous.GetAsync($"{Products}/{id}", Ct)).StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await anonymous.GetAsync($"{Products}?search=Public", Ct)).StatusCode.ShouldBe(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task Only_admins_can_change_the_catalog()
+    {
+        var id = await Create();
+        var anonymous = factory.CreateClient();
+        var customer = factory.CreateClient();
+        customer.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", TestTokens.Instance.Customer(Guid.NewGuid()));
+        var body = new { sku = UniqueSku(), name = "Hack", price = 0m, currency = "USD" };
+
+        (await anonymous.PostAsJsonAsync(Products, body, Ct)).StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+        (await customer.PostAsJsonAsync(Products, body, Ct)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        (await customer.PutAsJsonAsync($"{Products}/{id}", new { name = "Hack", price = 0m, currency = "USD" }, Ct)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        (await customer.DeleteAsync($"{Products}/{id}", Ct)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        (await Get(id))!.IsActive.ShouldBeTrue();
     }
 
     [Fact]

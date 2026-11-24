@@ -41,6 +41,11 @@ public sealed class InventoryApiFactory : WebApplicationFactory<Program>, IAsync
         builder.UseSetting("Database:ApplyMigrationsOnStartup", "true");
         builder.UseSetting("Inventory:ExpiryWorker:Enabled", "false");
         builder.UseSetting("RabbitMq:Enabled", "false");
+        // Trust tokens minted by TestTokens, exactly as the services trust the Identity service.
+        foreach (var (key, value) in TestSupport.TestTokens.Instance.ServiceSettings)
+        {
+            builder.UseSetting(key, value);
+        }
         builder.ConfigureTestServices(services => services.Replace(ServiceDescriptor.Singleton<TimeProvider>(Clock)));
     }
 }

@@ -5,6 +5,7 @@
     <PackageReference Include="Testcontainers.MsSql" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="..\..\..\TestSupport\TestSupport.csproj" />
     <ProjectReference Include="..\..\..\..\src\Services\Inventory\Inventory.Api\Inventory.Api.csproj" />
   </ItemGroup>
 </Project>

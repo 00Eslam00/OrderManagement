@@ -3,9 +3,17 @@
 
 @baseUrl = http://localhost:5102
 
+### Log in (Identity service). Tokens last 15 minutes; rerun this when requests start returning 401.
+# @name admin
+POST http://localhost:5106/api/v1/auth/login
+Content-Type: application/json
+
+{ "email": "admin@oms.local", "password": "Admin_Passw0rd!" }
+
 ### Create a product (SKU is normalized to upper case; 409 if the SKU exists)
 # @name create
 POST {{baseUrl}}/api/v1/products
+Authorization: Bearer {{admin.response.body.accessToken}}
 Content-Type: application/json
 
 { "sku": "kb-001", "name": "Mechanical Keyboard", "description": "Brown switches", "price": 49.99, "currency": "usd" }
@@ -15,6 +23,7 @@ GET {{baseUrl}}/api/v1/products/{{create.response.body.id}}
 
 ### Update it (evicts the cache entry)
 PUT {{baseUrl}}/api/v1/products/{{create.response.body.id}}
+Authorization: Bearer {{admin.response.body.accessToken}}
 Content-Type: application/json
 
 { "name": "Silent Mechanical Keyboard", "description": null, "price": 54.99, "currency": "USD" }
@@ -24,12 +33,14 @@ GET {{baseUrl}}/api/v1/products?search=keyboard&page=1&pageSize=10
 
 ### Deactivate (soft delete)
 DELETE {{baseUrl}}/api/v1/products/{{create.response.body.id}}
+Authorization: Bearer {{admin.response.body.accessToken}}
 
 ### Include inactive products
 GET {{baseUrl}}/api/v1/products?search=keyboard&includeInactive=true
 
 ### Validation errors -> 400
 POST {{baseUrl}}/api/v1/products
+Authorization: Bearer {{admin.response.body.accessToken}}
 Content-Type: application/json
 
 { "sku": "", "name": "", "price": -1, "currency": "" }

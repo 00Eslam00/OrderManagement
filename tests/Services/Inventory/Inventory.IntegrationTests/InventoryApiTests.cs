@@ -1,15 +1,23 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Inventory.Application.Stock;
 using MediatR;
 using Microsoft.Extensions.DependencyInjection;
+using TestSupport;
 
 namespace Inventory.IntegrationTests;
 
 public sealed class InventoryApiTests(InventoryApiFactory factory)
 {
-    private readonly HttpClient _client = factory.CreateClient();
+    private readonly HttpClient _client = As(factory.CreateClient(), TestTokens.Instance.Admin());
+
+    private static HttpClient As(HttpClient client, string token)
+    {
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        return client;
+    }
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -44,6 +52,22 @@ public sealed class InventoryApiTests(InventoryApiFactory factory)
         response.Headers.Location!.ToString().ShouldBe($"/api/v1/stock/{productId}");
         var stock = await GetStock(productId);
         (stock!.QuantityOnHand, stock.QuantityReserved, stock.QuantityAvailable).ShouldBe((7, 0, 7));
+    }
+
+    [Fact]
+    public async Task Inventory_is_an_admin_only_operations_api()
+    {
+        var productId = await CreateStock(5);
+        var anonymous = factory.CreateClient();
+        var customer = As(factory.CreateClient(), TestTokens.Instance.Customer(Guid.NewGuid()));
+        var support = As(factory.CreateClient(), TestTokens.Instance.Support());
+
+        (await anonymous.GetAsync($"/api/v1/stock/{productId}", Ct)).StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+        (await customer.GetAsync($"/api/v1/stock/{productId}", Ct)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        (await support.GetAsync($"/api/v1/stock/{productId}", Ct)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        (await customer.PostAsJsonAsync("/api/v1/reservations", new { orderId = Guid.NewGuid(), items = new[] { new { productId, quantity = 5 } } }, Ct))
+            .StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        (await GetStock(productId))!.QuantityAvailable.ShouldBe(5);
     }
 
     [Fact]
