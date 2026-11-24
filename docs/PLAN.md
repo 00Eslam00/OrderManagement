@@ -61,7 +61,7 @@ Application, ADRs for significant decisions, README updated.
 | 2 ✅ | Catalog & Inventory | Catalog with Redis caching; Inventory reservations with optimistic concurrency |
 | 3 ✅ | RabbitMQ workflows | Contracts, outbox/inbox, retries + DLQ, order saga with compensation, Payment & Shipping services |
 | 4 ✅ | Kafka streaming | Topic design, envelope, outbox → Kafka, courier simulator, manual offset commits, replay |
-| 5 | Identity & Gateway | Custom Identity service (JWT + refresh tokens), YARP, policies, rate limiting |
+| 5 ✅ | Identity & Gateway | Custom Identity service (JWT + refresh tokens), YARP, policies, rate limiting |
 | 6 | SignalR tracking | Tracking hub, per-order groups, Redis backplane, reconnect snapshots, React UI |
 | 7 | Observability & resilience | Traces across HTTP/RabbitMQ/Kafka, dashboards, health probes, Polly, graceful shutdown |
 | 8 | Docker & Kubernetes | Hardened images, Helm charts, kind cluster, HPA/KEDA, Gateway API |

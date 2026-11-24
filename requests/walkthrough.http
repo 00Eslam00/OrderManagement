@@ -1,0 +1,89 @@
+# End-to-end walkthrough through the GATEWAY (http://localhost:5100).
+# Start the infrastructure and all services first (see README "Running the services"), then run top to bottom
+# with VS Code REST Client, Rider or Visual Studio.
+
+@gateway = http://localhost:5100
+@customerEmail = ada@example.com
+@password = Str0ng_Passw0rd!
+
+### 1. Register a customer (409 if you run this twice; that's fine)
+POST {{gateway}}/api/v1/auth/register
+Content-Type: application/json
+
+{ "email": "{{customerEmail}}", "password": "{{password}}", "fullName": "Ada Lovelace" }
+
+### 2. Log in as the customer
+# @name customer
+POST {{gateway}}/api/v1/auth/login
+Content-Type: application/json
+
+{ "email": "{{customerEmail}}", "password": "{{password}}" }
+
+### 3. Log in as the seeded admin (Development only: admin@oms.local)
+# @name admin
+POST {{gateway}}/api/v1/auth/login
+Content-Type: application/json
+
+{ "email": "admin@oms.local", "password": "Admin_Passw0rd!" }
+
+### 4. Admin: add a product to the catalog
+# @name product
+POST {{gateway}}/api/v1/products
+Authorization: Bearer {{admin.response.body.accessToken}}
+Content-Type: application/json
+
+{ "sku": "LAMP-{{$randomInt 1000 9999}}", "name": "Desk Lamp", "price": 25, "currency": "USD" }
+
+### 5. Admin: put 10 in stock
+POST {{gateway}}/api/v1/stock
+Authorization: Bearer {{admin.response.body.accessToken}}
+Content-Type: application/json
+
+{ "productId": "{{product.response.body.id}}", "initialQuantity": 10 }
+
+### 6. Anyone can browse the catalog (no token)
+GET {{gateway}}/api/v1/products?search=lamp
+
+### 7. Customer: place an order (the customer is taken from the token)
+# @name order
+POST {{gateway}}/api/v1/orders
+Authorization: Bearer {{customer.response.body.accessToken}}
+Content-Type: application/json
+Idempotency-Key: walkthrough-{{$randomInt 1 1000000}}
+
+{
+  "shippingAddress": { "street": "7 Tahrir Sq", "city": "Cairo", "postalCode": "11511", "country": "EG" },
+  "lines": [ { "productId": "{{product.response.body.id}}", "productName": "Desk Lamp", "unitPrice": 25, "currency": "USD", "quantity": 1 } ]
+}
+
+### 8. Customer: watch the order (Pending → StockReserved → Paid → Shipped → Delivered in ~25 s)
+GET {{gateway}}/api/v1/orders/{{order.response.body.id}}
+Authorization: Bearer {{customer.response.body.accessToken}}
+
+### 9. Customer: track the courier
+GET {{gateway}}/api/v1/shipments/{{order.response.body.id}}
+Authorization: Bearer {{customer.response.body.accessToken}}
+
+### 10. Customer: my orders
+GET {{gateway}}/api/v1/orders
+Authorization: Bearer {{customer.response.body.accessToken}}
+
+### 11. Customer trying admin things -> 403
+POST {{gateway}}/api/v1/stock
+Authorization: Bearer {{customer.response.body.accessToken}}
+Content-Type: application/json
+
+{ "productId": "{{product.response.body.id}}", "initialQuantity": 1000 }
+
+### 12. Refresh the session (rotates the refresh token)
+# @name refreshed
+POST {{gateway}}/api/v1/auth/refresh
+Content-Type: application/json
+
+{ "refreshToken": "{{customer.response.body.refreshToken}}" }
+
+### 13. Replay the OLD refresh token -> 401 Identity.RefreshTokenReused, and the whole session is revoked
+POST {{gateway}}/api/v1/auth/refresh
+Content-Type: application/json
+
+{ "refreshToken": "{{customer.response.body.refreshToken}}" }

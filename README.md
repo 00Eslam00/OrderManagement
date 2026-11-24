@@ -40,7 +40,9 @@ docker compose -f deploy/docker-compose/docker-compose.infra.yml up -d
 ```
 src/BuildingBlocks/   shared kernel: Domain, Application (CQRS), Persistence (EF Core, outbox/inbox), Messaging (RabbitMQ), Streaming (Kafka), Web, Contracts (message attribute)
 src/Contracts/        versioned integration messages shared by the services
-src/Services/         Ordering, Inventory (Clean Architecture); Catalog, Payment, Shipping (single project)
+src/Services/         Ordering, Inventory (Clean Architecture); Catalog, Payment, Shipping, Identity (single project)
+src/Gateway/          YARP gateway: the single entry point
+requests/             walkthrough.http: the whole flow through the gateway
 tests/                unit, integration, architecture and end-to-end tests
 deploy/               docker-compose, later Helm charts
 docs/                 plan and ADRs
@@ -58,6 +60,7 @@ docs/                 plan and ADRs
 - **Web** (Phase 2): `AddServiceDefaults()` / `UseServiceDefaults()` (problem details, exception handler, OpenAPI + Scalar, `/health`), plus `result.Match(...)` and `error.ToProblem()`.
 - **Messaging** (Phase 3): `IMessageOutbox` (transactional outbox), `IIntegrationMessageHandler<T>`, and `AddRabbitMqMessaging<TContext>()`, which wires the outbox relay and an inbox-backed consumer with retry tiers and a dead-letter queue.
 - **Streaming** (Phase 4): `IMessageOutbox.Stream(event, key)` for durable stream events, `IStreamPublisher` for telemetry, and `AddKafkaStreaming<TContext>()`: outbox relay, plus a consumer that commits offsets only after processing, retries in place and dead-letters to `{topic}.dlt`.
+- **Security** (Phase 5): `AddServiceDefaults()` validates JWTs and requires authentication by default; `admin` and `staff` policies; `ICurrentUser` for ownership rules in handlers.
 - Architecture tests enforce the dependency rule for every service
 
 ## Ordering service (Phase 1)
@@ -78,7 +81,7 @@ Run it as described in [Running the services](#running-the-services).
 | GET | `/api/v1/orders?customerId=&page=&pageSize=` | 200 paged summaries, newest first |
 | POST | `/api/v1/orders/{id}/cancel` `{ "reason": "..." }` | 204; 404; 409 invalid transition |
 
-Interim shortcuts: `customerId` and prices still come from the request. Identity arrives in Phase 5, and Ordering is fed Catalog data in Phase 4.
+The customer is the caller (JWT `sub`). Customers see only their own orders; staff pass `?customerId=` to list anyone's.
 
 ## Inventory service (Phase 2)
 
@@ -149,6 +152,37 @@ Kafka carries ordered, replayable **streams**, keyed by order id, so each order'
   - A new consumer group replays from the beginning.
 - **Kafka UI:** http://localhost:8085 lets you browse topics, partitions and messages.
 
+## Identity and gateway (Phase 5)
+
+All traffic goes through the **gateway** at `http://localhost:5100` ([ADR-0013](docs/adr/0013-identity-tokens-and-gateway.md)). Walk through the whole system with [requests/walkthrough.http](requests/walkthrough.http).
+
+**Identity** (`:5106`):
+
+| Method | Route | |
+|---|---|---|
+| POST | `/api/v1/auth/register` `{ email, password, fullName }` | 201; 400 weak password; 409 duplicate |
+| POST | `/api/v1/auth/login` `{ email, password }` | 200 `{ accessToken, refreshToken, … }`; 401; 403 locked out (5 failures) |
+| POST | `/api/v1/auth/refresh` `{ refreshToken }` | 200 rotated pair; 401 (reuse revokes the whole session) |
+| POST | `/api/v1/auth/logout` `{ refreshToken }` | 204 |
+| GET | `/api/v1/users/me` | 200 profile and roles |
+| POST | `/api/v1/users/{id}/roles` `{ role }` | 204 (admin only) |
+
+Access tokens are RS256 JWTs (15 min) verified by every service via the JWKS at `/.well-known/jwks.json`. In Development an admin is seeded: `admin@oms.local` / `Admin_Passw0rd!`.
+
+**Who may do what:**
+
+| | Anonymous | Customer | Support | Admin |
+|---|---|---|---|---|
+| Browse products | ✓ | ✓ | ✓ | ✓ |
+| Change products, stock | | | | ✓ |
+| Place orders | | ✓ | ✓ | ✓ |
+| See or cancel an order, see its payment or shipment | | own only (others return 404) | any | any |
+
+**Gateway:**
+- Routes each `/api/v1/*` prefix to its service.
+- Rate limits: 100 requests per minute per user, and 10 per minute per IP on auth routes (429 with `Retry-After`).
+- Adds and forwards `X-Correlation-Id`.
+
 ## Running the services
 
 ```bash
@@ -156,6 +190,14 @@ docker compose -f deploy/docker-compose/docker-compose.infra.yml up -d sqlserver
 ```
 
 Each service runs in its own terminal:
+
+```bash
+dotnet run --project src/Services/Identity/Identity.Api --launch-profile http
+```
+
+```bash
+dotnet run --project src/Gateway/Gateway.Api --launch-profile http
+```
 
 ```bash
 dotnet run --project src/Services/Ordering/Ordering.Api --launch-profile http
@@ -179,13 +221,15 @@ dotnet run --project src/Services/Shipping/Shipping.Api --launch-profile http
 
 | Service | Scalar UI | Requests file |
 |---|---|---|
+| Gateway | n/a (http://localhost:5100 fronts everything) | [walkthrough.http](requests/walkthrough.http) |
+| Identity | http://localhost:5106/scalar/v1 | see walkthrough |
 | Ordering | http://localhost:5101/scalar/v1 | [Ordering.Api.http](src/Services/Ordering/Ordering.Api/Ordering.Api.http) |
 | Catalog | http://localhost:5102/scalar/v1 | [Catalog.Api.http](src/Services/Catalog/Catalog.Api/Catalog.Api.http) |
 | Inventory | http://localhost:5103/scalar/v1 | [Inventory.Api.http](src/Services/Inventory/Inventory.Api/Inventory.Api.http) |
 | Payment | http://localhost:5104/scalar/v1 | n/a (message-driven; one read endpoint) |
 | Shipping | http://localhost:5105/scalar/v1 | n/a (message-driven; one read endpoint) |
 
-In Development each service creates its database (`Ordering`, `Catalog`, `Inventory`, `Payment`, `Shipping`) and applies migrations on startup.
+Start Identity first: the other services fetch its signing keys. In Development each service creates its database (`Identity`, `Ordering`, `Catalog`, `Inventory`, `Payment`, `Shipping`) and applies migrations on startup.
 
 To watch a whole order flow: stock a product in Inventory, place an order for it in Ordering, then poll `GET /api/v1/orders/{id}`. It reaches `Shipped` within about a second and `Delivered` once the courier arrives (about 25 seconds with the default courier settings).
 
