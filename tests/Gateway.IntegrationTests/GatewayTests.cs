@@ -152,4 +152,29 @@ public sealed class GatewayTests(GatewayFactory factory)
     {
         (await factory.CreateClient().GetAsync("/health", Ct)).StatusCode.ShouldBe(HttpStatusCode.OK);
     }
+
+    [Fact]
+    public async Task A_service_that_reports_unready_is_taken_out_of_rotation_until_it_recovers()
+    {
+        var client = UserClient();
+        const string path = "/api/v1/payments/0193a6f0-0000-7000-8000-000000000001";
+
+        GatewayFactory.Unready["payment"] = true;
+        try
+        {
+            // Active probes (GET /health/ready) mark the only destination unhealthy: fail fast instead of queueing work.
+            await GatewayFactory.Eventually(
+                async () => (await client.GetAsync(path, Ct)).StatusCode == HttpStatusCode.ServiceUnavailable,
+                "the gateway stops routing to the unready service");
+            (await UserClient().GetAsync("/api/v1/orders", Ct)).StatusCode.ShouldBe(HttpStatusCode.OK, "other services are unaffected");
+        }
+        finally
+        {
+            GatewayFactory.Unready["payment"] = false;
+        }
+
+        await GatewayFactory.Eventually(
+            async () => (await UserClient().GetAsync(path, Ct)).StatusCode == HttpStatusCode.OK,
+            "traffic returns once the service is ready again");
+    }
 }

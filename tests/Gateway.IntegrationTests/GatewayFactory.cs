@@ -35,6 +35,10 @@ public sealed class GatewayFactory : WebApplicationFactory<Program>, IAsyncLifet
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         _backend = builder.Build();
 
+        // Readiness probes from the gateway's active health checks; a test can make one service report unready.
+        _backend.MapGet("/{cluster}/health/ready", (string cluster) =>
+            Unready.TryGetValue(cluster, out var unready) && unready ? Results.StatusCode(503) : Results.Ok());
+
         // Echoes what arrived, so tests can assert on routing and forwarded headers.
         _backend.Map("/{**path}", (HttpContext context) => Results.Json(new
         {
@@ -57,6 +61,25 @@ public sealed class GatewayFactory : WebApplicationFactory<Program>, IAsyncLifet
         await _backend.DisposeAsync();
     }
 
+    /// <summary>Services (clusters) whose stub reports unready on /health/ready.</summary>
+    public static System.Collections.Concurrent.ConcurrentDictionary<string, bool> Unready { get; } = new();
+
+    public static async Task Eventually(Func<Task<bool>> condition, string because, int timeoutMs = 10_000)
+    {
+        var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+        while (DateTime.UtcNow < deadline)
+        {
+            if (await condition())
+            {
+                return;
+            }
+
+            await Task.Delay(100, TestContext.Current.CancellationToken);
+        }
+
+        throw new TimeoutException($"Timed out waiting until {because}.");
+    }
+
     public static async Task<JsonElement> Echo(HttpResponseMessage response) =>
         await response.Content.ReadFromJsonAsync<JsonElement>();
 
@@ -66,6 +89,7 @@ public sealed class GatewayFactory : WebApplicationFactory<Program>, IAsyncLifet
         foreach (var cluster in Clusters)
         {
             builder.UseSetting($"ReverseProxy:Clusters:{cluster}:Destinations:primary:Address", $"{_backendAddress}/{cluster}/");
+            builder.UseSetting($"ReverseProxy:Clusters:{cluster}:HealthCheck:Active:Interval", "00:00:00.200");
         }
 
         builder.UseSetting("Gateway:RateLimits:PerUser:PermitLimit", PerUserLimit.ToString(System.Globalization.CultureInfo.InvariantCulture));
