@@ -1,0 +1,51 @@
+# One OTLP endpoint for every service (localhost:4317 gRPC / :4318 HTTP); the collector fans telemetry out:
+#   traces  -> Jaeger      (http://localhost:16686)
+#   metrics -> Prometheus  (scrapes :8889) -> Grafana (http://localhost:3000)
+#   logs    -> Seq         (http://localhost:5341)
+# Services only know the collector, so backends can change without touching them (ADR-0015).
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 400
+  batch: {}
+
+exporters:
+  otlp_grpc/jaeger:
+    endpoint: jaeger:4317
+    tls:
+      insecure: true
+  prometheus:
+    endpoint: 0.0.0.0:8889
+    # These resource attributes become labels on every series (service_name is what dashboards filter on).
+    resource_constant_labels:
+      included: ["service.name", "service.namespace", "deployment.environment.name"]
+  otlp_http/seq:
+    logs_endpoint: http://seq:80/ingest/otlp/v1/logs
+
+extensions:
+  health_check:
+    endpoint: 0.0.0.0:13133
+
+service:
+  extensions: [health_check]
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [otlp_grpc/jaeger]
+    metrics:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [prometheus]
+    logs:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [otlp_http/seq]

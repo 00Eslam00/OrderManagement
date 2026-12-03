@@ -78,12 +78,44 @@ services:
     depends_on:
       kafka: { condition: service_healthy }
 
+  # ---- Observability (ADR-0015): services export OTLP to the collector, which fans out to the backends below. ----
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.165.0
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes: ["./observability/otel-collector.yaml:/etc/otelcol/config.yaml:ro"]
+    ports:
+      - "4317:4317"    # OTLP gRPC (services export here)
+      - "4318:4318"    # OTLP HTTP
+      - "13133:13133"  # collector health
+    depends_on: [jaeger, seq]
+
   jaeger:
     image: jaegertracing/jaeger:2.5.0
     ports:
-      - "16686:16686"  # UI
-      - "4317:4317"    # OTLP gRPC
-      - "4318:4318"    # OTLP HTTP
+      - "16686:16686"  # UI (OTLP is received from the collector inside the network)
+
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=7d"]
+    volumes:
+      - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    ports: ["9090:9090"]
+    depends_on: [otel-collector]
+
+  grafana:
+    image: grafana/grafana:12.3.0
+    environment:
+      # Local dev only: open access, no login.
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/oms-overview.json
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports: ["3000:3000"]
+    depends_on: [prometheus]
 
   seq:
     image: datalust/seq:2024.3
@@ -99,3 +131,4 @@ volumes:
   rabbitmq-data:
   kafka-data:
   seq-data:
+  prometheus-data:
