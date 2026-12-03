@@ -36,16 +36,26 @@ public static class AuthorizationPolicies
     public const string Staff = "staff";
 }
 
-/// <summary>Reads the caller from the validated JWT on the current request.</summary>
+/// <summary>Reads the caller from a principal built from a validated JWT (e.g. a SignalR connection's user).</summary>
+public sealed class ClaimsCurrentUser(ClaimsPrincipal? principal) : ICurrentUser
+{
+    public bool IsAuthenticated => principal?.Identity?.IsAuthenticated == true;
+
+    public Guid? Id => Guid.TryParse(principal?.FindFirstValue("sub"), out var id) ? id : null;
+
+    public bool IsInRole(string role) => principal?.IsInRole(role) == true;
+}
+
+/// <summary>Reads the caller from the validated JWT on the current HTTP request.</summary>
 public sealed class HttpCurrentUser(IHttpContextAccessor accessor) : ICurrentUser
 {
-    private ClaimsPrincipal? Principal => accessor.HttpContext?.User;
+    private ClaimsCurrentUser User => new(accessor.HttpContext?.User);
 
-    public bool IsAuthenticated => Principal?.Identity?.IsAuthenticated == true;
+    public bool IsAuthenticated => User.IsAuthenticated;
 
-    public Guid? Id => Guid.TryParse(Principal?.FindFirstValue("sub"), out var id) ? id : null;
+    public Guid? Id => User.Id;
 
-    public bool IsInRole(string role) => Principal?.IsInRole(role) == true;
+    public bool IsInRole(string role) => User.IsInRole(role);
 }
 
 internal static class AuthenticationSetup
@@ -69,6 +79,22 @@ internal static class AuthenticationSetup
                     NameClaimType = "name",
                     RoleClaimType = "role",
                     ClockSkew = TimeSpan.FromSeconds(30),
+                };
+
+                // WebSocket requests from browsers can't carry headers, so SignalR sends ?access_token=. Accept it on
+                // hub paths only: tokens in URLs end up in logs, so keep that exposure as small as possible.
+                jwt.Events = new JwtBearerEvents
+                {
+                    OnMessageReceived = context =>
+                    {
+                        if (context.Request.Path.StartsWithSegments("/hubs")
+                            && context.Request.Query["access_token"] is { Count: > 0 } token)
+                        {
+                            context.Token = token;
+                        }
+
+                        return Task.CompletedTask;
+                    },
                 };
 
                 if (!string.IsNullOrWhiteSpace(settings.PublicKeyPem))

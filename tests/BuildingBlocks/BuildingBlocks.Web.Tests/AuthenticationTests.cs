@@ -38,6 +38,8 @@ public sealed class AuthenticationTests : IAsyncLifetime
         _app.MapGet("/whoami", (ICurrentUser user) => new { user.Id, user.IsAuthenticated, staff = user.IsStaff() });
         _app.MapGet("/admin-only", () => "ok").RequireAuthorization(AuthorizationPolicies.Admin);
         _app.MapGet("/staff-only", () => "ok").RequireAuthorization(AuthorizationPolicies.Staff);
+        _app.MapGet("/hubs/probe", (ICurrentUser user) => new { user.Id });
+        _app.MapGet("/api/probe", (ICurrentUser user) => new { user.Id });
 
         await _app.StartAsync(Ct);
         _client = _app.GetTestClient();
@@ -114,6 +116,21 @@ public sealed class AuthenticationTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Hub_connections_may_carry_the_token_in_the_query_string()
+    {
+        // Browsers can't set headers on WebSocket requests, so SignalR sends ?access_token=.
+        var customerId = Guid.NewGuid();
+        var token = _tokens.Customer(customerId);
+
+        var hub = await Get($"/hubs/probe?access_token={token}", token: null);
+        var api = await Get($"/api/probe?access_token={token}", token: null);
+
+        hub.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await hub.Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("id").GetGuid().ShouldBe(customerId);
+        api.StatusCode.ShouldBe(HttpStatusCode.Unauthorized); // only hubs accept it: tokens in URLs leak into logs
+    }
+
+    [Fact]
     public async Task Health_and_api_docs_stay_anonymous()
     {
         (await Get("/health", token: null)).StatusCode.ShouldBe(HttpStatusCode.OK);
@@ -123,6 +140,20 @@ public sealed class AuthenticationTests : IAsyncLifetime
 
 public sealed class CurrentUserTests
 {
+    [Fact]
+    public void A_principal_from_a_validated_token_is_read_by_claims()
+    {
+        var id = Guid.NewGuid();
+        var principal = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(
+            [new("sub", id.ToString()), new("role", "support")], authenticationType: "Bearer", nameType: "name", roleType: "role"));
+
+        var user = new ClaimsCurrentUser(principal);
+
+        user.IsAuthenticated.ShouldBeTrue();
+        user.Id.ShouldBe(id);
+        user.IsStaff().ShouldBeTrue();
+    }
+
     [Fact]
     public void Without_an_http_request_the_user_is_anonymous()
     {
