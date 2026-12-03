@@ -19,7 +19,7 @@ Decisions are recorded as ADRs in [`docs/adr`](adr).
 | Identity | Custom Identity service on ASP.NET Core Identity issuing JWTs ([ADR-0005](adr/0005-custom-identity.md)) |
 | Gateway | YARP |
 | Live tracking | SignalR + Redis backplane, React UI |
-| Observability | OpenTelemetry → Jaeger (traces), Prometheus/Grafana (metrics), Seq (logs) |
+| Observability | OpenTelemetry → Collector → Jaeger (traces), Prometheus/Grafana (metrics), Seq (logs) ([ADR-0015](adr/0015-observability-with-opentelemetry.md)) |
 | Containers | Docker images for SQL Server, Redis, RabbitMQ, Kafka (local: Docker Desktop) |
 | Orchestration | Kubernetes (kind), Helm |
 | CI/CD | GitHub Actions |
@@ -63,7 +63,7 @@ Application, ADRs for significant decisions, README updated.
 | 4 ✅ | Kafka streaming | Topic design, envelope, outbox → Kafka, courier simulator, manual offset commits, replay |
 | 5 ✅ | Identity & Gateway | Custom Identity service (JWT + refresh tokens), YARP, policies, rate limiting |
 | 6 ✅ | SignalR tracking | Tracking hub, per-order groups, Redis backplane, reconnect snapshots, React UI |
-| 7 | Observability & resilience | Traces across HTTP/RabbitMQ/Kafka, dashboards, health probes, Polly, graceful shutdown |
+| 7 ✅ | Observability & resilience | Traces across HTTP/RabbitMQ/Kafka, dashboards, health probes, Polly, graceful shutdown |
 | 8 | Docker & Kubernetes | Hardened images, Helm charts, kind cluster, HPA/KEDA, Gateway API |
 | 9 | Hardening | E2E suite, k6 load tests, chaos tests, full CI/CD, C4 docs and runbook |
 

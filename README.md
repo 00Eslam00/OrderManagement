@@ -32,8 +32,11 @@ docker compose -f deploy/docker-compose/docker-compose.infra.yml up -d
 | RabbitMQ | AMQP `localhost:5672`, UI http://localhost:15672 (`oms` / `oms`) |
 | Kafka | `localhost:9092`; UI http://localhost:8085 |
 | Redis | `localhost:6379` |
-| Jaeger | http://localhost:16686 (OTLP on 4317/4318) |
-| Seq | http://localhost:5341 |
+| OpenTelemetry Collector | OTLP `localhost:4317` (gRPC) / `4318` (HTTP): services export here |
+| Jaeger (traces) | http://localhost:16686 |
+| Prometheus (metrics) | http://localhost:9090 |
+| Grafana (dashboards) | http://localhost:3000 ("OMS overview", no login locally) |
+| Seq (logs) | http://localhost:5341 |
 
 ## Repository layout
 
@@ -45,7 +48,7 @@ src/Gateway/          YARP gateway: the single entry point
 requests/             walkthrough.http: the whole flow through the gateway
 web/tracking-ui/      React app: follow an order live on a map
 tests/                unit, integration, architecture and end-to-end tests
-deploy/               docker-compose, later Helm charts
+deploy/               docker-compose (infra + observability: collector, Prometheus, Grafana dashboards), later Helm charts
 docs/                 plan and ADRs
 ```
 
@@ -205,11 +208,45 @@ Then open http://localhost:5173 while the backend runs.
 
 > **Security:** SignalR's Redis backplane is pinned to 9.0.23 for CVE-2026-114147. Hosts also need the **ASP.NET Core 9.0.23+ runtime** (or .NET 10.0.15+); see ADR-0014.
 
+## Observability and resilience (Phase 7)
+
+Every service exports traces, metrics and logs over **OpenTelemetry** to a collector, which fans them out to Jaeger,
+Prometheus/Grafana and Seq ([ADR-0015](docs/adr/0015-observability-with-opentelemetry.md)).
+
+- **One trace per order, across brokers:** the outbox stores the `traceparent`, relays send it as a producer span,
+  and consumers continue it. Jaeger shows gateway → ordering → RabbitMQ → inventory → payment → shipping → Kafka →
+  tracking, with the SQL of each step.
+- **Dashboard:** Grafana's **OMS overview** shows:
+  - HTTP rate, errors and p95 per service;
+  - messages handled by outcome (succeeded, duplicate, retried, dead-lettered) and handling time per type;
+  - outbox send failures, rate limiting, and runtime (memory, CPU, GC, thread pool, connections).
+- **Logs:** Seq has every service's logs with `TraceId`, so you can jump between a trace and its logs.
+
+Resilience and shutdown ([ADR-0016](docs/adr/0016-health-resilience-and-graceful-shutdown.md)):
+
+- **Probes:**
+  - `/health/live` checks nothing; it fails only if the process itself is wedged.
+  - `/health/ready` checks the database, RabbitMQ consumer, Kafka consumer and shutdown, with a JSON report.
+- **Gateway:** probes each service's readiness. When a service is unready or down it answers **503** at once
+  instead of timing out.
+- **Payment → card processor:** retry, circuit breaker and timeout (Polly). Authorization is idempotent per order,
+  so retries never double-charge. To see it work:
+
+  ```powershell
+  $env:Payment__Gateway__TransientFailureRate = "0.3"; dotnet run --project src/Services/Payment/Payment.Api --launch-profile http
+  ```
+
+- **Graceful shutdown:** on stop, consumers take no new messages, let in-flight ones finish and ack or commit
+  (within `Shutdown:Timeout`, 30 s), and requeue only what can't finish in time.
+
 ## Running the services
 
 ```bash
-docker compose -f deploy/docker-compose/docker-compose.infra.yml up -d sqlserver redis rabbitmq kafka kafka-ui
+docker compose -f deploy/docker-compose/docker-compose.infra.yml up -d
 ```
+
+That includes the observability stack. The launch profiles point `OTEL_EXPORTER_OTLP_ENDPOINT` at the collector.
+Without it (e.g. `docker compose ... up -d sqlserver redis rabbitmq kafka`) services simply export nothing.
 
 Each service runs in its own terminal:
 
