@@ -2,6 +2,7 @@ using BuildingBlocks.Persistence;
 using BuildingBlocks.Web;
 using Payment.Api.Data;
 using Payment.Api.Features;
+using Microsoft.Extensions.Options;
 using Payment.Api.Gateway;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -17,7 +18,13 @@ builder.Services.AddRabbitMqMessaging<PaymentDbContext>(
     handlerAssemblies: [typeof(Program).Assembly]);
 
 builder.Services.AddOptions<PaymentGatewayOptions>().BindConfiguration(PaymentGatewayOptions.Section);
-builder.Services.AddSingleton<IPaymentGateway, SimulatedPaymentGateway>();
+builder.Services.AddSingleton<SimulatedPaymentGateway>();
+builder.Services.AddSingleton<IPaymentGateway>(sp => new ResilientPaymentGateway(
+    sp.GetRequiredService<SimulatedPaymentGateway>(),
+    PaymentGatewayResilience.Build(
+        sp.GetRequiredService<IOptions<PaymentGatewayOptions>>().Value.Resilience,
+        sp.GetRequiredService<TimeProvider>(),
+        sp.GetRequiredService<ILoggerFactory>().CreateLogger("Payment.Gateway"))));
 
 var app = builder.Build();
 

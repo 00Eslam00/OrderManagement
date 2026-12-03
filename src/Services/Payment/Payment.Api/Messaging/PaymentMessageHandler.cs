@@ -52,7 +52,7 @@ internal sealed class PaymentMessageHandler(PaymentDbContext db, IPaymentGateway
 
     private async Task<OrderPayment> Charge(AuthorizePayment message, CancellationToken cancellationToken)
     {
-        var result = await gateway.AuthorizeAsync(message.CustomerId, message.Amount, message.Currency, cancellationToken);
+        var result = await gateway.AuthorizeAsync(message.OrderId, message.CustomerId, message.Amount, message.Currency, cancellationToken);
         var now = clock.GetUtcNow();
 
         var payment = result.Approved

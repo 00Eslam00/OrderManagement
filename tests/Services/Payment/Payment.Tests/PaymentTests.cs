@@ -59,7 +59,7 @@ public sealed class SimulatedGatewayTests
     [Fact]
     public async Task Approves_amounts_within_the_limit_with_a_reference()
     {
-        var result = await Gateway().AuthorizeAsync(Guid.NewGuid(), 999.99m, "USD", TestContext.Current.CancellationToken);
+        var result = await Gateway().AuthorizeAsync(Guid.NewGuid(), Guid.NewGuid(), 999.99m, "USD", TestContext.Current.CancellationToken);
 
         result.Approved.ShouldBeTrue();
         result.Reference.ShouldStartWith("SIM-");
@@ -68,7 +68,7 @@ public sealed class SimulatedGatewayTests
     [Fact]
     public async Task Declines_amounts_over_the_limit()
     {
-        var result = await Gateway(limit: 1000m).AuthorizeAsync(Guid.NewGuid(), 1000.01m, "USD", TestContext.Current.CancellationToken);
+        var result = await Gateway(limit: 1000m).AuthorizeAsync(Guid.NewGuid(), Guid.NewGuid(), 1000.01m, "USD", TestContext.Current.CancellationToken);
 
         result.Approved.ShouldBeFalse();
         result.DeclineReason.ShouldBe("Amount exceeds the card limit");
@@ -79,7 +79,7 @@ public sealed class SimulatedGatewayTests
     {
         var customer = Guid.NewGuid();
 
-        var result = await Gateway(blocked: customer).AuthorizeAsync(customer, 1m, "USD", TestContext.Current.CancellationToken);
+        var result = await Gateway(blocked: customer).AuthorizeAsync(Guid.NewGuid(), customer, 1m, "USD", TestContext.Current.CancellationToken);
 
         result.DeclineReason.ShouldBe("Card declined by issuer");
     }
