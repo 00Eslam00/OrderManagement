@@ -19,7 +19,8 @@ public sealed partial class InboxProcessor<TContext>(
     ILogger<InboxProcessor<TContext>> logger)
     where TContext : ServiceDbContext
 {
-    public async Task ProcessAsync(Type messageType, string typeName, object message, MessageContext context, CancellationToken cancellationToken)
+    /// <returns><see langword="false"/> if the message had already been handled (a duplicate), else <see langword="true"/>.</returns>
+    public async Task<bool> ProcessAsync(Type messageType, string typeName, object message, MessageContext context, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(context);
 
@@ -29,7 +30,7 @@ public sealed partial class InboxProcessor<TContext>(
         var db = services.GetRequiredService<TContext>();
 
         // The retrying execution strategy re-runs the whole transaction on transient SQL errors.
-        await db.Database.CreateExecutionStrategy().ExecuteAsync(
+        return await db.Database.CreateExecutionStrategy().ExecuteAsync(
             async ct =>
             {
                 db.ChangeTracker.Clear();
@@ -38,7 +39,7 @@ public sealed partial class InboxProcessor<TContext>(
                 if (await db.Set<InboxMessage>().AsNoTracking().AnyAsync(m => m.MessageId == context.MessageId, ct).ConfigureAwait(false))
                 {
                     LogDuplicate(logger, typeName, context.MessageId);
-                    return;
+                    return false;
                 }
 
                 await HandlerInvoker.InvokeAsync(services, messageType, message, context, ct).ConfigureAwait(false);
@@ -46,6 +47,7 @@ public sealed partial class InboxProcessor<TContext>(
                 db.Set<InboxMessage>().Add(new InboxMessage { MessageId = context.MessageId, Type = typeName, ProcessedAt = clock.GetUtcNow() });
                 await db.SaveChangesAsync(ct).ConfigureAwait(false);
                 await transaction.CommitAsync(ct).ConfigureAwait(false);
+                return true;
             },
             cancellationToken).ConfigureAwait(false);
     }

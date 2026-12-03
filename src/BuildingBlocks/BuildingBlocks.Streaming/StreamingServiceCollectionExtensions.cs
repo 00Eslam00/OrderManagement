@@ -39,6 +39,7 @@ public static class StreamingServiceCollectionExtensions
         services.TryAddSingleton<KafkaTopicProvisioner>();
         services.TryAddSingleton<KafkaProducer>();
         services.TryAddSingleton<KafkaReadiness>();
+        services.AddHealthChecks().AddCheck<KafkaHealthCheck>("kafka");
         services.TryAddSingleton<IStreamPublisher, KafkaStreamPublisher>();
         services.AddHostedService<KafkaOutboxRelay<TContext>>();
         services.AddHostedService<KafkaConsumerService<TContext>>();

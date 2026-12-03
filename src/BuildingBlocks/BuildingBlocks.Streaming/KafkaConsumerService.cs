@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
@@ -48,7 +49,29 @@ public sealed partial class KafkaConsumerService<TContext>(
 {
     private const int MaxHeaderLength = 1000;
 
+    // Cancelled only when the host's shutdown timeout runs out, so a stop lets the event in hand finish and commit.
+    private readonly CancellationTokenSource _abort = new();
+
     private KafkaOptions Settings => options.Value;
+
+    /// <summary>
+    /// Graceful shutdown: stop consuming (and stop in-place retries), but let the event being handled finish and
+    /// commit its offset. Only when the host's shutdown timeout runs out is it interrupted, leaving it uncommitted for
+    /// the partition's next owner.
+    /// </summary>
+    public override async Task StopAsync(CancellationToken cancellationToken)
+    {
+        using (cancellationToken.Register(_abort.Cancel))
+        {
+            await base.StopAsync(cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    public override void Dispose()
+    {
+        _abort.Dispose();
+        base.Dispose();
+    }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -133,36 +156,52 @@ public sealed partial class KafkaConsumerService<TContext>(
         catch (JsonException ex)
         {
             await DeadLetterAsync(record, "Unreadable event", ex).ConfigureAwait(false);
+            Record(TypeHeader(record), ProcessingOutcome.DeadLettered, Stopwatch.GetTimestamp());
             return;
         }
 
         if (message is null)
         {
             await DeadLetterAsync(record, "Empty payload", exception: null).ConfigureAwait(false);
+            Record(envelope.Type, ProcessingOutcome.DeadLettered, Stopwatch.GetTimestamp());
             return;
         }
 
         var context = new MessageContext(envelope.MessageId, envelope.CorrelationId, envelope.CausationId);
         for (var attempt = 1; ; attempt++)
         {
+            // One consumer span per attempt, so a retried event shows each failure in its trace.
+            using var activity = MessagingTelemetry.StartProcess(KafkaTelemetry.System, record.Topic, envelope.Type, envelope.MessageId, envelope.TraceParent);
+            activity?.SetTag("messaging.kafka.offset", record.Offset.Value).SetTag("messaging.destination.partition.id", record.Partition.Value.ToString(CultureInfo.InvariantCulture));
+            var started = Stopwatch.GetTimestamp();
             try
             {
-                await inbox.ProcessAsync(messageType, envelope.Type, message, context, cancellationToken).ConfigureAwait(false);
+                var handledNow = await inbox.ProcessAsync(messageType, envelope.Type, message, context, _abort.Token).ConfigureAwait(false);
+                Record(envelope.Type, handledNow ? ProcessingOutcome.Succeeded : ProcessingOutcome.Duplicate, started);
                 return;
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
+                MessagingTelemetry.Failed(activity, ex);
                 if (attempt > Settings.RetryAttempts)
                 {
                     await DeadLetterAsync(record, "Retries exhausted", ex).ConfigureAwait(false);
+                    Record(envelope.Type, ProcessingOutcome.DeadLettered, started);
                     return;
                 }
 
+                Record(envelope.Type, ProcessingOutcome.Retried, started);
                 LogRetrying(logger, ex, envelope.Type, record.TopicPartitionOffset.ToString(), attempt);
                 await Task.Delay(Settings.RetryBackoff * attempt, cancellationToken).ConfigureAwait(false);
             }
         }
     }
+
+    private static void Record(string type, ProcessingOutcome outcome, long started) =>
+        MessagingTelemetry.RecordProcessed(KafkaTelemetry.System, type, outcome, Stopwatch.GetElapsedTime(started));
+
+    private static string TypeHeader(ConsumeResult<string, byte[]> record) =>
+        record.Message.Headers?.TryGetLastBytes("type", out var bytes) == true ? Encoding.UTF8.GetString(bytes) : "unknown";
 
     private async Task DeadLetterAsync(ConsumeResult<string, byte[]> record, string reason, Exception? exception)
     {

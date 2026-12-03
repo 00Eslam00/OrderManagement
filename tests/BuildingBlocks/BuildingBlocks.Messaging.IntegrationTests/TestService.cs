@@ -23,6 +23,10 @@ public sealed record WidgetTracked(Guid OrderId, int Sequence);
 [Message("tests.flaky", MessageKind.Command)]
 public sealed record Flaky(Guid OrderId, int FailTimes);
 
+/// <summary>Handled only when released by the test (see <see cref="SlowHandler"/>).</summary>
+[Message("tests.slow", MessageKind.Command)]
+public sealed record Slow(Guid OrderId);
+
 public sealed class Widget
 {
     public Guid Id { get; set; } = Guid.NewGuid();
@@ -70,4 +74,25 @@ public sealed class FlakyHandler(TestDbContext db) : IIntegrationMessageHandler<
             ? throw new InvalidOperationException($"Simulated failure {attempt}")
             : Task.CompletedTask;
     }
+}
+
+/// <summary>Signals when it starts, then waits for the test to release it (honouring cancellation).</summary>
+public sealed class SlowHandler(TestDbContext db) : IIntegrationMessageHandler<Slow>
+{
+    private static readonly ConcurrentDictionary<Guid, TaskCompletionSource> StartedGates = new();
+    private static readonly ConcurrentDictionary<Guid, TaskCompletionSource> ReleaseGates = new();
+
+    public static Task Started(Guid orderId) => Gate(StartedGates, orderId).Task;
+
+    public static void Release(Guid orderId) => Gate(ReleaseGates, orderId).TrySetResult();
+
+    public async Task Handle(Slow message, MessageContext context, CancellationToken cancellationToken)
+    {
+        Gate(StartedGates, message.OrderId).TrySetResult();
+        await Gate(ReleaseGates, message.OrderId).Task.WaitAsync(cancellationToken);
+        db.Widgets.Add(new Widget { OrderId = message.OrderId, Note = "slow" });
+    }
+
+    private static TaskCompletionSource Gate(ConcurrentDictionary<Guid, TaskCompletionSource> gates, Guid orderId) =>
+        gates.GetOrAdd(orderId, _ => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
 }

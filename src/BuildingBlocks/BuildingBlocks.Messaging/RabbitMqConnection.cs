@@ -18,6 +18,9 @@ public sealed partial class RabbitMqConnection(
     private readonly SemaphoreSlim _gate = new(1, 1);
     private IConnection? _connection;
 
+    /// <summary>Whether a connection exists and is currently open (false while automatic recovery is running).</summary>
+    public bool IsOpen => _connection?.IsOpen ?? false;
+
     public async Task<IConnection> GetAsync(CancellationToken cancellationToken)
     {
         if (_connection is not null)

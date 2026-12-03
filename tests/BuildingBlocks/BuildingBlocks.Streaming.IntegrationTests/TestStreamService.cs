@@ -18,6 +18,10 @@ public sealed record FlakyTracked(Guid OrderId, int FailTimes);
 [Message("tests.poison-tracked", MessageKind.Event, Topic = "test-poison")]
 public sealed record PoisonTracked(Guid OrderId, bool Poison);
 
+/// <summary>Blocks in the consumer group the test chooses (see <see cref="SlowStreamHandler"/>).</summary>
+[Message("tests.slow-tracked", MessageKind.Event, Topic = "test-slow")]
+public sealed record SlowTracked(Guid OrderId);
+
 /// <summary>A projection row: the order in which this consumer saw each event.</summary>
 public sealed class Observation
 {
@@ -78,5 +82,29 @@ public sealed class FlakyHandler(StreamDbContext db) : IIntegrationMessageHandle
 
         db.Observations.Add(new Observation { OrderId = message.OrderId, Sequence = 1, Source = "poison" });
         return Task.CompletedTask;
+    }
+}
+
+/// <summary>
+/// In the group named by <see cref="BlockingGroup"/> it signals that it started, then waits for the test to release
+/// it (honouring cancellation). Every other group records the event at once, so shared consumers never stall.
+/// </summary>
+public sealed class SlowStreamHandler(StreamDbContext db, Microsoft.Extensions.Options.IOptions<KafkaOptions> options) : IIntegrationMessageHandler<SlowTracked>
+{
+    public static string? BlockingGroup { get; set; }
+
+    public static TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public static TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public async Task Handle(SlowTracked message, MessageContext context, CancellationToken cancellationToken)
+    {
+        if (options.Value.ServiceName == BlockingGroup)
+        {
+            Started.TrySetResult();
+            await Release.Task.WaitAsync(cancellationToken);
+        }
+
+        db.Observations.Add(new Observation { OrderId = message.OrderId, Sequence = 1, Source = "slow" });
     }
 }

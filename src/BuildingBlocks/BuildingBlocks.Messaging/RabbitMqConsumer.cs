@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using BuildingBlocks.Application.Messaging.Integration;
 using BuildingBlocks.Persistence;
@@ -7,6 +8,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using RabbitMQ.Client;
 using RabbitMQ.Client.Events;
+using RabbitMQ.Client.Exceptions;
 
 namespace BuildingBlocks.Messaging;
 
@@ -40,16 +42,67 @@ public sealed partial class RabbitMqConsumer<TContext>(
 {
     private const int MaxHeaderLength = 1000;
 
+    private static readonly TimeSpan AbortGrace = TimeSpan.FromSeconds(5);
+
     private readonly SemaphoreSlim _publishGate = new(1, 1);
+
+    // Cancelled only when the host's shutdown timeout runs out: in-flight handlers are not interrupted by a stop.
+    private readonly CancellationTokenSource _abort = new();
     private IChannel _consumeChannel = null!;
     private IChannel _publishChannel = null!;
+    private string? _consumerTag;
+    private int _inFlight;
+    private volatile bool _stopping;
 
     private RabbitMqOptions Settings => options.Value;
 
     public override void Dispose()
     {
         _publishGate.Dispose();
+        _abort.Dispose();
         base.Dispose();
+    }
+
+    /// <summary>
+    /// Graceful shutdown: cancel the subscription (no new deliveries), let in-flight messages finish and ack, and only
+    /// when the host's shutdown timeout expires interrupt what's left, which is nacked back to the queue.
+    /// </summary>
+    public override async Task StopAsync(CancellationToken cancellationToken)
+    {
+        _stopping = true;
+        using (cancellationToken.Register(_abort.Cancel))
+        {
+            if (_consumerTag is not null && _consumeChannel is { IsOpen: true })
+            {
+                try
+                {
+                    await _consumeChannel.BasicCancelAsync(_consumerTag, noWait: false, CancellationToken.None).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is AlreadyClosedException or OperationInterruptedException)
+                {
+                    // The connection is going away anyway; unacked deliveries return to the queue.
+                }
+            }
+
+            await WaitForInFlightAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        if (Volatile.Read(ref _inFlight) > 0)
+        {
+            // Interrupted handlers nack their message; give them a moment to do so before the channels close.
+            using var grace = new CancellationTokenSource(AbortGrace);
+            await WaitForInFlightAsync(grace.Token).ConfigureAwait(false);
+        }
+
+        await base.StopAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task WaitForInFlightAsync(CancellationToken cancellationToken)
+    {
+        while (Volatile.Read(ref _inFlight) > 0 && !cancellationToken.IsCancellationRequested)
+        {
+            await Task.Delay(25, CancellationToken.None).ConfigureAwait(false);
+        }
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -76,8 +129,8 @@ public sealed partial class RabbitMqConsumer<TContext>(
         await consumeChannel.BasicQosAsync(0, Settings.PrefetchCount, global: false, stoppingToken).ConfigureAwait(false);
 
         var consumer = new AsyncEventingBasicConsumer(consumeChannel);
-        consumer.ReceivedAsync += (_, delivery) => OnReceivedAsync(delivery, stoppingToken);
-        await consumeChannel.BasicConsumeAsync(Settings.ServiceName, autoAck: false, consumer, stoppingToken).ConfigureAwait(false);
+        consumer.ReceivedAsync += (_, delivery) => OnReceivedAsync(delivery);
+        _consumerTag = await consumeChannel.BasicConsumeAsync(Settings.ServiceName, autoAck: false, consumer, stoppingToken).ConfigureAwait(false);
         readiness.MarkReady();
 
         try
@@ -90,64 +143,95 @@ public sealed partial class RabbitMqConsumer<TContext>(
         }
     }
 
-    private async Task OnReceivedAsync(BasicDeliverEventArgs delivery, CancellationToken stoppingToken)
+    private async Task OnReceivedAsync(BasicDeliverEventArgs delivery)
+    {
+        if (_stopping)
+        {
+            // Prefetched before the subscription was cancelled: leave it for another instance.
+            await _consumeChannel.BasicNackAsync(delivery.DeliveryTag, multiple: false, requeue: true, CancellationToken.None).ConfigureAwait(false);
+            return;
+        }
+
+        Interlocked.Increment(ref _inFlight);
+        try
+        {
+            await ProcessDeliveryAsync(delivery, _abort.Token).ConfigureAwait(false);
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _inFlight);
+        }
+    }
+
+    private async Task ProcessDeliveryAsync(BasicDeliverEventArgs delivery, CancellationToken abortToken)
     {
         var properties = delivery.BasicProperties;
         var typeName = properties.Type ?? string.Empty;
+        var messageId = Guid.TryParse(properties.MessageId, out var id) ? id : Guid.CreateVersion7();
+        using var activity = MessagingTelemetry.StartProcess(
+            RabbitMqTelemetry.System, Settings.ServiceName, typeName, messageId, MessageHeaders.GetString(properties.Headers, MessageHeaders.TraceParent));
+        var started = Stopwatch.GetTimestamp();
 
+        ProcessingOutcome outcome;
         try
         {
-            if (!registry.TryResolve(typeName, out var messageType) || !handled.Types.Contains(messageType))
-            {
-                await DeadLetterAsync(delivery, $"Unknown message type '{typeName}'", exception: null).ConfigureAwait(false);
-                return;
-            }
-
-            object? message;
-            try
-            {
-                message = JsonSerializer.Deserialize(delivery.Body.Span, messageType, MessageSerializer.Options);
-            }
-            catch (JsonException ex)
-            {
-                await DeadLetterAsync(delivery, "Payload could not be deserialized", ex).ConfigureAwait(false);
-                return;
-            }
-
-            if (message is null)
-            {
-                await DeadLetterAsync(delivery, "Payload could not be deserialized", exception: null).ConfigureAwait(false);
-                return;
-            }
-
-            var context = new MessageContext(
-                Guid.TryParse(properties.MessageId, out var messageId) ? messageId : Guid.CreateVersion7(),
-                Guid.TryParse(properties.CorrelationId, out var correlationId) ? correlationId : null,
-                Guid.TryParse(MessageHeaders.GetString(properties.Headers, MessageHeaders.CausationId), out var causationId) ? causationId : null);
-
-            await inbox.ProcessAsync(messageType, typeName, message, context, stoppingToken).ConfigureAwait(false);
+            outcome = await HandleAsync(delivery, typeName, messageId, abortToken).ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (abortToken.IsCancellationRequested)
         {
-            // Shutting down mid-message: hand it back to the broker for another consumer.
+            // The shutdown timeout ran out mid-message: hand it back to the broker for another consumer.
             await _consumeChannel.BasicNackAsync(delivery.DeliveryTag, multiple: false, requeue: true, CancellationToken.None).ConfigureAwait(false);
             return;
         }
         catch (Exception ex)
         {
-            await RetryOrDeadLetterAsync(delivery, ex).ConfigureAwait(false);
+            MessagingTelemetry.Failed(activity, ex);
+            outcome = await RetryOrDeadLetterAsync(delivery, ex).ConfigureAwait(false);
         }
 
+        MessagingTelemetry.RecordProcessed(RabbitMqTelemetry.System, typeName, outcome, Stopwatch.GetElapsedTime(started));
         await _consumeChannel.BasicAckAsync(delivery.DeliveryTag, multiple: false, CancellationToken.None).ConfigureAwait(false);
     }
 
-    private async Task RetryOrDeadLetterAsync(BasicDeliverEventArgs delivery, Exception exception)
+    private async Task<ProcessingOutcome> HandleAsync(BasicDeliverEventArgs delivery, string typeName, Guid messageId, CancellationToken cancellationToken)
+    {
+        var properties = delivery.BasicProperties;
+        if (!registry.TryResolve(typeName, out var messageType) || !handled.Types.Contains(messageType))
+        {
+            return await DeadLetterAsync(delivery, $"Unknown message type '{typeName}'", exception: null).ConfigureAwait(false);
+        }
+
+        object? message;
+        try
+        {
+            message = JsonSerializer.Deserialize(delivery.Body.Span, messageType, MessageSerializer.Options);
+        }
+        catch (JsonException ex)
+        {
+            return await DeadLetterAsync(delivery, "Payload could not be deserialized", ex).ConfigureAwait(false);
+        }
+
+        if (message is null)
+        {
+            return await DeadLetterAsync(delivery, "Payload could not be deserialized", exception: null).ConfigureAwait(false);
+        }
+
+        var context = new MessageContext(
+            messageId,
+            Guid.TryParse(properties.CorrelationId, out var correlationId) ? correlationId : null,
+            Guid.TryParse(MessageHeaders.GetString(properties.Headers, MessageHeaders.CausationId), out var causationId) ? causationId : null);
+
+        return await inbox.ProcessAsync(messageType, typeName, message, context, cancellationToken).ConfigureAwait(false)
+            ? ProcessingOutcome.Succeeded
+            : ProcessingOutcome.Duplicate;
+    }
+
+    private async Task<ProcessingOutcome> RetryOrDeadLetterAsync(BasicDeliverEventArgs delivery, Exception exception)
     {
         var attempt = MessageHeaders.GetInt(delivery.BasicProperties.Headers, MessageHeaders.RetryCount);
         if (attempt >= Settings.RetryDelays.Length)
         {
-            await DeadLetterAsync(delivery, "Retries exhausted", exception).ConfigureAwait(false);
-            return;
+            return await DeadLetterAsync(delivery, "Retries exhausted", exception).ConfigureAwait(false);
         }
 
         LogRetrying(logger, exception, delivery.BasicProperties.Type, attempt + 1);
@@ -159,11 +243,13 @@ public sealed partial class RabbitMqConsumer<TContext>(
                 headers[MessageHeaders.RetryCount] = attempt + 1;
                 headers[MessageHeaders.Exception] = Describe(exception);
             }).ConfigureAwait(false);
+        return ProcessingOutcome.Retried;
     }
 
-    private async Task DeadLetterAsync(BasicDeliverEventArgs delivery, string reason, Exception? exception)
+    private async Task<ProcessingOutcome> DeadLetterAsync(BasicDeliverEventArgs delivery, string reason, Exception? exception)
     {
         LogDeadLettered(logger, exception, delivery.BasicProperties.Type, reason);
+        Activity.Current?.SetStatus(ActivityStatusCode.Error, reason);
         await RepublishAsync(
             delivery,
             RabbitMqTopology.DeadLetterQueue(Settings.ServiceName),
@@ -175,6 +261,7 @@ public sealed partial class RabbitMqConsumer<TContext>(
                     headers[MessageHeaders.Exception] = Describe(exception);
                 }
             }).ConfigureAwait(false);
+        return ProcessingOutcome.DeadLettered;
     }
 
     private async Task RepublishAsync(BasicDeliverEventArgs delivery, string queue, Action<IDictionary<string, object?>> editHeaders)

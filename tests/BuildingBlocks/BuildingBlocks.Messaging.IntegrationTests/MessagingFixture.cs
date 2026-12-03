@@ -35,6 +35,7 @@ public sealed class MessagingFixture : IAsyncLifetime
 
     private readonly MsSqlContainer _sqlServer = new MsSqlBuilder().WithImage("mcr.microsoft.com/mssql/server:2022-latest").Build();
     private readonly RabbitMqContainer _rabbit = new RabbitMqBuilder().WithImage("rabbitmq:4.0-management-alpine").Build();
+    private readonly List<IHost> _hosts = [];
     private IHost _host = null!;
     private IConnection _observerConnection = null!;
     private IChannel _observer = null!;
@@ -49,6 +50,30 @@ public sealed class MessagingFixture : IAsyncLifetime
     {
         await Task.WhenAll(_sqlServer.StartAsync(), _rabbit.StartAsync());
 
+        _host = await StartHost(ServiceName);
+        await ObserveAsync();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _observer.DisposeAsync();
+        await _observerConnection.DisposeAsync();
+        foreach (var host in _hosts)
+        {
+            await host.StopAsync();
+            host.Dispose();
+        }
+
+        await _sqlServer.DisposeAsync();
+        await _rabbit.DisposeAsync();
+    }
+
+    /// <summary>
+    /// Starts another instance of the test service as <paramref name="serviceName"/> (its own queue, same database and
+    /// broker). The fixture stops it at the end unless the test already did.
+    /// </summary>
+    public async Task<IHost> StartHost(string serviceName)
+    {
         var builder = Host.CreateApplicationBuilder();
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
@@ -60,34 +85,40 @@ public sealed class MessagingFixture : IAsyncLifetime
         });
         builder.Services.AddCqrs(typeof(MessagingFixture).Assembly);
         builder.Services.AddServiceDbContext<TestDbContext>("Tests", "tests");
-        builder.Services.AddRabbitMqMessaging<TestDbContext>(ServiceName, [typeof(Ping).Assembly], [typeof(PingHandler).Assembly]);
-        _host = builder.Build();
+        builder.Services.AddRabbitMqMessaging<TestDbContext>(serviceName, [typeof(Ping).Assembly], [typeof(PingHandler).Assembly]);
+        var host = builder.Build();
 
-        await using (var scope = _host.Services.CreateAsyncScope())
+        await using (var scope = host.Services.CreateAsyncScope())
         {
             await scope.ServiceProvider.GetRequiredService<TestDbContext>().Database.EnsureCreatedAsync();
         }
 
-        await _host.StartAsync();
-        await _host.Services.GetRequiredService<RabbitMqReadiness>().Ready.WaitAsync(TimeSpan.FromSeconds(30));
-        await ObserveAsync();
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _observer.DisposeAsync();
-        await _observerConnection.DisposeAsync();
-        await _host.StopAsync();
-        _host.Dispose();
-        await _sqlServer.DisposeAsync();
-        await _rabbit.DisposeAsync();
+        await host.StartAsync();
+        await host.Services.GetRequiredService<RabbitMqReadiness>().Ready.WaitAsync(TimeSpan.FromSeconds(30));
+        _hosts.Add(host);
+        return host;
     }
 
     /// <summary>Publishes raw bytes straight to the service queue, bypassing the outbox (simulates redelivery or bad producers).</summary>
-    public async Task PublishRawToServiceQueue(string type, Guid messageId, string json)
+    public Task PublishRawToServiceQueue(string type, Guid messageId, string json) => PublishRawToQueue(ServiceName, type, messageId, json);
+
+    public async Task PublishRawToQueue(string queue, string type, Guid messageId, string json)
     {
-        var props = new BasicProperties { Type = type, MessageId = messageId.ToString(), ContentType = "application/json" };
-        await _observer.BasicPublishAsync(string.Empty, ServiceName, mandatory: true, props, Encoding.UTF8.GetBytes(json));
+        var props = new BasicProperties { Type = type, MessageId = messageId.ToString(), ContentType = "application/json", Persistent = true };
+        await _observer.BasicPublishAsync(string.Empty, queue, mandatory: true, props, Encoding.UTF8.GetBytes(json));
+    }
+
+    /// <summary>Removes and returns every message waiting in <paramref name="queue"/> (one nobody consumes any more).</summary>
+    public async Task<List<Observed>> TakeAll(string queue)
+    {
+        var taken = new List<Observed>();
+        while (await _observer.BasicGetAsync(queue, autoAck: true) is { } message)
+        {
+            var p = message.BasicProperties;
+            taken.Add(new Observed(p.Type, p.MessageId, p.CorrelationId, p.Headers ?? new Dictionary<string, object?>(), Encoding.UTF8.GetString(message.Body.Span)));
+        }
+
+        return taken;
     }
 
     public async Task<int> CountWidgets(Guid orderId)

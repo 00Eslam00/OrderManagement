@@ -72,13 +72,18 @@ public sealed partial class KafkaOutboxRelay<TContext>(
 
         foreach (var message in pending)
         {
+            using var activity = MessagingTelemetry.StartSend(KafkaTelemetry.System, message.Topic!, message.Type, message.Id, message.TraceParent);
             try
             {
-                await producer.Producer.ProduceAsync(message.Topic!, ToRecord(message), cancellationToken).ConfigureAwait(false);
+                var record = ToRecord(message, MessagingTelemetry.TraceParentToSend(activity, message.TraceParent));
+                await producer.Producer.ProduceAsync(message.Topic!, record, cancellationToken).ConfigureAwait(false);
                 message.ProcessedAt = clock.GetUtcNow();
+                MessagingTelemetry.RecordPublished(KafkaTelemetry.System, message.Type, succeeded: true);
             }
             catch (Exception ex) when (ex is ProduceException<string, byte[]> or KafkaException or JsonException)
             {
+                MessagingTelemetry.Failed(activity, ex);
+                MessagingTelemetry.RecordPublished(KafkaTelemetry.System, message.Type, succeeded: false);
                 message.Attempts++;
                 message.LastError = ex.Message.Length > MaxErrorLength ? ex.Message[..MaxErrorLength] : ex.Message;
                 LogProduceFailed(logger, ex, message.Type, message.Id, message.Attempts);
@@ -89,13 +94,23 @@ public sealed partial class KafkaOutboxRelay<TContext>(
         await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    private static Message<string, byte[]> ToRecord(OutboxMessage message) => new()
+    private static Message<string, byte[]> ToRecord(OutboxMessage message, string? traceParent)
     {
-        Key = message.PartitionKey!,
-        Value = StreamEnvelope.Create(
-            message.Id, message.Type, message.OccurredAt, message.CorrelationId, message.CausationId, message.TraceParent, message.Payload).ToBytes(),
-        Headers = new Headers { { "type", Encoding.UTF8.GetBytes(message.Type) } },
-    };
+        var headers = new Headers { { "type", Encoding.UTF8.GetBytes(message.Type) } };
+        if (traceParent is not null)
+        {
+            // Also as a header, so tools that read Kafka headers (not our envelope) can join the trace.
+            headers.Add(KafkaTelemetry.TraceParentHeader, Encoding.UTF8.GetBytes(traceParent));
+        }
+
+        return new Message<string, byte[]>
+        {
+            Key = message.PartitionKey!,
+            Value = StreamEnvelope.Create(
+                message.Id, message.Type, message.OccurredAt, message.CorrelationId, message.CausationId, traceParent, message.Payload).ToBytes(),
+            Headers = headers,
+        };
+    }
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Producing outbox event {Type} {MessageId} failed (attempt {Attempts})")]
     private static partial void LogProduceFailed(ILogger logger, Exception exception, string type, Guid messageId, int attempts);

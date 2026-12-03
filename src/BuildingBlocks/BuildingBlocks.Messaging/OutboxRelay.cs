@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using BuildingBlocks.Application.Messaging.Integration;
 using BuildingBlocks.Persistence;
 using BuildingBlocks.Persistence.Messaging;
 using Microsoft.EntityFrameworkCore;
@@ -74,13 +75,19 @@ public sealed partial class OutboxRelay<TContext>(
 
         foreach (var message in pending)
         {
+            using var activity = MessagingTelemetry.StartSend(
+                RabbitMqTelemetry.System, RabbitMqTopology.ExchangeFor(message.Kind), message.Type, message.Id, message.TraceParent);
             try
             {
-                await PublishAsync(channel, message, cancellationToken).ConfigureAwait(false);
+                await PublishAsync(channel, message, MessagingTelemetry.TraceParentToSend(activity, message.TraceParent), cancellationToken)
+                    .ConfigureAwait(false);
                 message.ProcessedAt = clock.GetUtcNow();
+                MessagingTelemetry.RecordPublished(RabbitMqTelemetry.System, message.Type, succeeded: true);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
+                MessagingTelemetry.Failed(activity, ex);
+                MessagingTelemetry.RecordPublished(RabbitMqTelemetry.System, message.Type, succeeded: false);
                 message.Attempts++;
                 message.LastError = ex.Message.Length > MaxErrorLength ? ex.Message[..MaxErrorLength] : ex.Message;
                 LogPublishFailed(logger, ex, message.Type, message.Id, message.Attempts);
@@ -90,7 +97,7 @@ public sealed partial class OutboxRelay<TContext>(
         await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    private static async Task PublishAsync(IChannel channel, OutboxMessage message, CancellationToken cancellationToken)
+    private static async Task PublishAsync(IChannel channel, OutboxMessage message, string? traceParent, CancellationToken cancellationToken)
     {
         var properties = new BasicProperties
         {
@@ -103,7 +110,7 @@ public sealed partial class OutboxRelay<TContext>(
             Headers = new Dictionary<string, object?>
             {
                 [MessageHeaders.CausationId] = message.CausationId?.ToString(),
-                [MessageHeaders.TraceParent] = message.TraceParent,
+                [MessageHeaders.TraceParent] = traceParent,
                 [MessageHeaders.OccurredAt] = message.OccurredAt.ToString("O", CultureInfo.InvariantCulture),
             },
         };

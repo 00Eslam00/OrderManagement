@@ -49,6 +49,7 @@ public static class MessagingServiceCollectionExtensions
 
         services.TryAddSingleton<RabbitMqConnection>();
         services.TryAddSingleton<RabbitMqReadiness>();
+        services.AddHealthChecks().AddCheck<RabbitMqHealthCheck>("rabbitmq");
         services.AddHostedService<OutboxRelay<TContext>>();
         services.AddHostedService<RabbitMqConsumer<TContext>>();
         return services;
