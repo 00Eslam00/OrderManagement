@@ -40,9 +40,10 @@ docker compose -f deploy/docker-compose/docker-compose.infra.yml up -d
 ```
 src/BuildingBlocks/   shared kernel: Domain, Application (CQRS), Persistence (EF Core, outbox/inbox), Messaging (RabbitMQ), Streaming (Kafka), Web, Contracts (message attribute)
 src/Contracts/        versioned integration messages shared by the services
-src/Services/         Ordering, Inventory (Clean Architecture); Catalog, Payment, Shipping, Identity (single project)
+src/Services/         Ordering, Inventory (Clean Architecture); Catalog, Payment, Shipping, Identity, Tracking (single project)
 src/Gateway/          YARP gateway: the single entry point
 requests/             walkthrough.http: the whole flow through the gateway
+web/tracking-ui/      React app: follow an order live on a map
 tests/                unit, integration, architecture and end-to-end tests
 deploy/               docker-compose, later Helm charts
 docs/                 plan and ADRs
@@ -183,6 +184,27 @@ Access tokens are RS256 JWTs (15 min) verified by every service via the JWKS at 
 - Rate limits: 100 requests per minute per user, and 10 per minute per IP on auth routes (429 with `Retry-After`).
 - Adds and forwards `X-Correlation-Id`.
 
+## Live tracking with SignalR (Phase 6)
+
+**Tracking** (`:5107`) consumes the three Kafka streams into a per-order projection and pushes changes to browsers over **SignalR** ([ADR-0014](docs/adr/0014-live-tracking-with-signalr.md)).
+
+- **Hub:** `/hubs/tracking`, reached through the gateway with WebSockets. Call `Track(orderId)` to get a snapshot and then live pushes:
+  - `OrderStatusChanged`
+  - `ShipmentStatusChanged`
+  - `CourierMoved` (throttled to one per second per order; the arrival always gets through)
+- **Access:** customers track only their own orders; staff can track any.
+- **Snapshot over HTTP:** `GET /api/v1/tracking/{orderId}`.
+- **Scale-out:** several Tracking instances share a Redis backplane, so a push reaches the browser whichever instance consumed the event.
+- **UI:** the **React UI** in [web/tracking-ui](web/tracking-ui) shows login, your orders, then a live map, progress bar and timeline.
+
+```bash
+cd web/tracking-ui && npm install && npm run dev
+```
+
+Then open http://localhost:5173 while the backend runs.
+
+> **Security:** SignalR's Redis backplane is pinned to 9.0.23 for CVE-2026-114147. Hosts also need the **ASP.NET Core 9.0.23+ runtime** (or .NET 10.0.15+); see ADR-0014.
+
 ## Running the services
 
 ```bash
@@ -219,6 +241,10 @@ dotnet run --project src/Services/Payment/Payment.Api --launch-profile http
 dotnet run --project src/Services/Shipping/Shipping.Api --launch-profile http
 ```
 
+```bash
+dotnet run --project src/Services/Tracking/Tracking.Api --launch-profile http
+```
+
 | Service | Scalar UI | Requests file |
 |---|---|---|
 | Gateway | n/a (http://localhost:5100 fronts everything) | [walkthrough.http](requests/walkthrough.http) |
@@ -228,8 +254,9 @@ dotnet run --project src/Services/Shipping/Shipping.Api --launch-profile http
 | Inventory | http://localhost:5103/scalar/v1 | [Inventory.Api.http](src/Services/Inventory/Inventory.Api/Inventory.Api.http) |
 | Payment | http://localhost:5104/scalar/v1 | n/a (message-driven; one read endpoint) |
 | Shipping | http://localhost:5105/scalar/v1 | n/a (message-driven; one read endpoint) |
+| Tracking | http://localhost:5107/scalar/v1 | [web/tracking-ui](web/tracking-ui) (live) |
 
-Start Identity first: the other services fetch its signing keys. In Development each service creates its database (`Identity`, `Ordering`, `Catalog`, `Inventory`, `Payment`, `Shipping`) and applies migrations on startup.
+Start Identity first: the other services fetch its signing keys. In Development each service creates its database (`Identity`, `Ordering`, `Catalog`, `Inventory`, `Payment`, `Shipping`, `Tracking`) and applies migrations on startup.
 
 To watch a whole order flow: stock a product in Inventory, place an order for it in Ordering, then poll `GET /api/v1/orders/{id}`. It reaches `Shipped` within about a second and `Delivered` once the courier arrives (about 25 seconds with the default courier settings).
 
@@ -245,7 +272,7 @@ Ordering (Inventory is the same with `Inventory` in the paths):
 dotnet ef migrations add <Name> --project src/Services/Ordering/Ordering.Infrastructure --startup-project src/Services/Ordering/Ordering.Api --output-dir Persistence/Migrations
 ```
 
-Catalog, Payment and Shipping (swap the service name):
+Catalog, Payment, Shipping, Identity and Tracking (swap the service name):
 
 ```bash
 dotnet ef migrations add <Name> --project src/Services/Catalog/Catalog.Api --output-dir Data/Migrations

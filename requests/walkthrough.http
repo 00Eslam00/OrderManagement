@@ -64,6 +64,10 @@ Authorization: Bearer {{customer.response.body.accessToken}}
 GET {{gateway}}/api/v1/shipments/{{order.response.body.id}}
 Authorization: Bearer {{customer.response.body.accessToken}}
 
+### 9b. Customer: live-tracking snapshot (the React UI at http://localhost:5173 shows this live on a map)
+GET {{gateway}}/api/v1/tracking/{{order.response.body.id}}
+Authorization: Bearer {{customer.response.body.accessToken}}
+
 ### 10. Customer: my orders
 GET {{gateway}}/api/v1/orders
 Authorization: Bearer {{customer.response.body.accessToken}}
