@@ -18,11 +18,22 @@ public sealed class TestTokens
 
     private readonly RSA _key = RSA.Create(2048);
 
+    // Own provider cache for signing. The process-wide CryptoProviderFactory.Default can dispose cached providers
+    // (and with them this shared RSA instance) while parallel test hosts come and go.
+    private readonly CryptoProviderFactory _signing = new();
+
+    private TestTokens()
+    {
+        // Exported once, before any signing, so readers never touch the live key.
+        PublicKeyPem = _key.ExportSubjectPublicKeyInfoPem();
+        PrivateKeyPem = _key.ExportPkcs8PrivateKeyPem();
+    }
+
     public static TestTokens Instance => Shared.Value;
 
-    public string PublicKeyPem => _key.ExportSubjectPublicKeyInfoPem();
+    public string PublicKeyPem { get; }
 
-    public string PrivateKeyPem => _key.ExportPkcs8PrivateKeyPem();
+    public string PrivateKeyPem { get; }
 
     /// <summary>Settings that make a service trust these tokens.</summary>
     public IReadOnlyDictionary<string, string?> ServiceSettings => new Dictionary<string, string?>
@@ -63,7 +74,8 @@ public sealed class TestTokens
             NotBefore = expiry.AddMinutes(-30).UtcDateTime,
             IssuedAt = expiry.AddMinutes(-30).UtcDateTime,
             Expires = expiry.UtcDateTime,
-            SigningCredentials = new SigningCredentials(new RsaSecurityKey(signingKey ?? _key), SecurityAlgorithms.RsaSha256),
+            SigningCredentials = new SigningCredentials(
+                new RsaSecurityKey(signingKey ?? _key) { CryptoProviderFactory = _signing }, SecurityAlgorithms.RsaSha256),
         });
     }
 }

@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Scalar.AspNetCore;
@@ -18,6 +19,11 @@ public static class ServiceDefaults
         builder.Services.AddOpenApi();
         builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
         builder.Services.AddServiceAuthentication();
+        builder.Services.AddHealthChecks().AddCheck<ShutdownHealthCheck>("shutdown");
+        builder.AddServiceTelemetry();
+
+        // Time to drain in-flight requests and messages after SIGTERM before the host gives up (ADR-0016).
+        builder.Services.Configure<HostOptions>(o => o.ShutdownTimeout = builder.Configuration.GetValue("Shutdown:Timeout", TimeSpan.FromSeconds(30)));
         return builder;
     }
 
@@ -37,7 +43,7 @@ public static class ServiceDefaults
             app.MapScalarApiReference(o => o.WithTitle(apiTitle)).AllowAnonymous();
         }
 
-        app.MapHealthChecks("/health").AllowAnonymous();
+        app.MapHealthProbes();
         return app;
     }
 }
