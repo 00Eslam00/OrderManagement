@@ -2,12 +2,15 @@ extern alias inventory;
 extern alias ordering;
 extern alias payment;
 extern alias shipping;
+extern alias tracking;
 
 using BuildingBlocks.Messaging;
 using BuildingBlocks.Streaming;
 using Confluent.Kafka;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http.Connections;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Data.SqlClient;
 using System.Net.Http.Headers;
 using Microsoft.Extensions.DependencyInjection;
@@ -59,6 +62,8 @@ public sealed class SystemFixture : IAsyncLifetime
 
     public HttpClient Shipping { get; private set; } = null!;
 
+    private ServiceHost<tracking::Program> _tracking = null!;
+
     public async ValueTask InitializeAsync()
     {
         await Task.WhenAll(_sqlServer.StartAsync(), _rabbit.StartAsync(), _kafka.StartAsync());
@@ -82,6 +87,11 @@ public sealed class SystemFixture : IAsyncLifetime
             ["Shipping:Courier:PickupDelay"] = "00:00:00.500",
             ["Shipping:Courier:StepsToDeliver"] = "3",
         });
+        await Start<tracking::Program>("Tracking", TestTokens.Instance.Customer(CustomerId), new()
+        {
+            ["Tracking:MinLocationPushInterval"] = "00:00:00.100",
+        });
+        _tracking = (ServiceHost<tracking::Program>)_hosts[^1];
     }
 
     public async ValueTask DisposeAsync()
@@ -94,6 +104,21 @@ public sealed class SystemFixture : IAsyncLifetime
         await _sqlServer.DisposeAsync();
         await _rabbit.DisposeAsync();
         await _kafka.DisposeAsync();
+    }
+
+    /// <summary>A live-tracking (SignalR) connection to the Tracking service, as the fixture's customer.</summary>
+    public async Task<HubConnection> ConnectTracking()
+    {
+        var connection = new HubConnectionBuilder()
+            .WithUrl(new Uri(_tracking.Server.BaseAddress, "/hubs/tracking"), options =>
+            {
+                options.HttpMessageHandlerFactory = _ => _tracking.Server.CreateHandler();
+                options.Transports = HttpTransportType.LongPolling; // TestServer has no real sockets
+                options.AccessTokenProvider = () => Task.FromResult<string?>(TestTokens.Instance.Customer(CustomerId));
+            })
+            .Build();
+        await connection.StartAsync();
+        return connection;
     }
 
     /// <summary>Every record on <paramref name="topic"/> with key <paramref name="key"/>, read from the beginning.</summary>
@@ -148,7 +173,11 @@ public sealed class SystemFixture : IAsyncLifetime
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
 
         // Don't start testing until the service's queue exists and is being consumed.
-        await host.Services.GetRequiredService<RabbitMqReadiness>().Ready.WaitAsync(TimeSpan.FromSeconds(60));
+        if (host.Services.GetService<RabbitMqReadiness>() is { } rabbit)
+        {
+            await rabbit.Ready.WaitAsync(TimeSpan.FromSeconds(60));
+        }
+
         if (host.Services.GetService<KafkaReadiness>() is { } kafka)
         {
             await kafka.Ready.WaitAsync(TimeSpan.FromSeconds(60));

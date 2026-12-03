@@ -4,6 +4,7 @@
     <PackageReference Include="Testcontainers.MsSql" />
     <PackageReference Include="Testcontainers.RabbitMq" />
     <PackageReference Include="Testcontainers.Kafka" />
+    <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\TestSupport\TestSupport.csproj" />
@@ -12,5 +13,6 @@
     <ProjectReference Include="..\..\src\Services\Inventory\Inventory.Api\Inventory.Api.csproj" Aliases="inventory" />
     <ProjectReference Include="..\..\src\Services\Payment\Payment.Api\Payment.Api.csproj" Aliases="payment" />
     <ProjectReference Include="..\..\src\Services\Shipping\Shipping.Api\Shipping.Api.csproj" Aliases="shipping" />
+    <ProjectReference Include="..\..\src\Services\Tracking\Tracking.Api\Tracking.Api.csproj" Aliases="tracking" />
   </ItemGroup>
 </Project>

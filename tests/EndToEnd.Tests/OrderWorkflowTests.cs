@@ -1,6 +1,9 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Collections.Concurrent;
 using System.Text.Json;
+using Microsoft.AspNetCore.SignalR;
+using Microsoft.AspNetCore.SignalR.Client;
 
 namespace EndToEnd.Tests;
 
@@ -127,6 +130,53 @@ public sealed class OrderWorkflowTests(SystemFixture system)
 
     private static JsonElement Envelope(Confluent.Kafka.ConsumeResult<string, byte[]> record) =>
         JsonSerializer.Deserialize<JsonElement>(record.Message.Value);
+
+    [Fact]
+    public async Task The_customer_watches_the_order_live_until_delivery()
+    {
+        var lamp = await StockProduct(5);
+        var orderId = await PlaceOrder((lamp, "Lamp", 25m, 1));
+
+        await using var hub = await system.ConnectTracking();
+        var statuses = new ConcurrentQueue<string>();
+        var progress = new ConcurrentQueue<double>();
+        hub.On<JsonElement>("OrderStatusChanged", u => statuses.Enqueue(u.GetProperty("status").GetString()!));
+        hub.On<JsonElement>("CourierMoved", u => progress.Enqueue(u.GetProperty("progress").GetDouble()));
+
+        // Tracking learns about the order from Kafka a moment after it is placed: retry until it can be tracked.
+        JsonElement snapshot = default;
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (DateTime.UtcNow < deadline)
+        {
+            try
+            {
+                snapshot = await hub.InvokeAsync<JsonElement>("Track", orderId, Ct);
+                break;
+            }
+            catch (HubException)
+            {
+                await Task.Delay(100, Ct);
+            }
+        }
+
+        snapshot.ValueKind.ShouldBe(JsonValueKind.Object, "the order became trackable");
+        await WaitForOrder(orderId, "Delivered");
+        deadline = DateTime.UtcNow.AddSeconds(15);
+        while (!statuses.Contains("Delivered") && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(100, Ct);
+        }
+
+        // Pushed live over SignalR, from the Kafka streams, all the way to the door.
+        statuses.ShouldContain("Shipped");
+        statuses.ShouldContain("Delivered");
+        progress.ShouldNotBeEmpty();
+        progress.Max().ShouldBe(1);
+
+        var final = await hub.InvokeAsync<JsonElement>("Track", orderId, Ct);
+        final.GetProperty("status").GetString().ShouldBe("Delivered");
+        final.GetProperty("shipmentStatus").GetString().ShouldBe("Delivered");
+    }
 
     [Fact]
     public async Task An_order_for_more_than_is_in_stock_fails_without_charging()

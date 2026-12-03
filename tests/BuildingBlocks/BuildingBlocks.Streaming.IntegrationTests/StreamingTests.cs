@@ -100,10 +100,11 @@ public sealed class StreamingTests(StreamingFixture fixture)
             async () => await fixture.CommittedOffsets(StreamingFixture.PrimaryGroup, "test-flaky") > committedBefore ? "committed" : null,
             "the offset is committed after the successful attempt");
 
-        var attempts = FlakyHandler.Attempts[key];
-        attempts.ShouldBeGreaterThanOrEqualTo(3);
+        // Only the successful attempt's write survives, and it came after at least two failed attempts. (Don't compare
+        // with FlakyHandler.Attempts: the replay test starts another consumer group whose handler shares that static
+        // counter and replays this topic too.)
         var rows = await StreamingFixture.Observations(fixture.Primary, key);
-        rows.ShouldHaveSingleItem().Sequence.ShouldBe(attempts); // only the successful attempt's write survives
+        rows.ShouldHaveSingleItem().Sequence.ShouldBeGreaterThanOrEqualTo(3);
     }
 
     [Fact]
