@@ -24,7 +24,7 @@ public sealed class GatewayFactory : WebApplicationFactory<Program>, IAsyncLifet
     public const int PerUserLimit = 5;
     public const int AuthLimit = 3;
 
-    private static readonly string[] Clusters = ["identity", "ordering", "catalog", "inventory", "payment", "shipping"];
+    private static readonly string[] Clusters = ["identity", "ordering", "catalog", "inventory", "payment", "shipping", "tracking"];
 
     private WebApplication _backend = null!;
     private string _backendAddress = null!;

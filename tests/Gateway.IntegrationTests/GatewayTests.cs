@@ -28,7 +28,23 @@ public sealed class GatewayTests(GatewayFactory factory)
         { "/api/v1/reservations", "/inventory/api/v1/reservations" },
         { "/api/v1/payments/0193a6f0-0000-7000-8000-000000000001", "/payment/api/v1/payments/0193a6f0-0000-7000-8000-000000000001" },
         { "/api/v1/shipments/0193a6f0-0000-7000-8000-000000000001", "/shipping/api/v1/shipments/0193a6f0-0000-7000-8000-000000000001" },
+        { "/api/v1/tracking/0193a6f0-0000-7000-8000-000000000001", "/tracking/api/v1/tracking/0193a6f0-0000-7000-8000-000000000001" },
+        { "/hubs/tracking/negotiate?negotiateVersion=1", "/tracking/hubs/tracking/negotiate" },
     };
+
+    [Fact]
+    public async Task Live_tracking_connections_are_not_rate_limited()
+    {
+        // Long polling and reconnects make many hub requests; they must not eat the user's API budget.
+        var client = UserClient();
+        var statuses = new List<HttpStatusCode>();
+        for (var i = 0; i < GatewayFactory.PerUserLimit * 2; i++)
+        {
+            statuses.Add((await client.PostAsync("/hubs/tracking/negotiate?negotiateVersion=1", null, Ct)).StatusCode);
+        }
+
+        statuses.ShouldAllBe(s => s == HttpStatusCode.OK);
+    }
 
     [Theory]
     [MemberData(nameof(Routes))]
