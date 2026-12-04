@@ -1,0 +1,77 @@
+# Alerts on the signals services already export (ADR-0015). Every alert links to its runbook section; Deploy.Tests
+# fails if a section is missing. Locally they show in Prometheus (/alerts); production routes them via Alertmanager.
+groups:
+  - name: oms-http
+    rules:
+      - alert: OmsHighErrorRate
+        expr: |
+          sum by (service_name) (rate(http_server_request_duration_seconds_count{http_response_status_code=~"5..", http_route!~"/health.*"}[5m]))
+            / sum by (service_name) (rate(http_server_request_duration_seconds_count{http_route!~"/health.*"}[5m])) > 0.05
+        for: 5m
+        labels: { severity: page }
+        annotations:
+          summary: "{{ $labels.service_name }}: {{ $value | humanizePercentage }} of requests fail with 5xx"
+          runbook_url: docs/runbook.md#omshigherrorrate
+      - alert: OmsSlowRequests
+        expr: |
+          histogram_quantile(0.95, sum by (le, service_name) (rate(http_server_request_duration_seconds_bucket{http_route!~"/health.*"}[5m]))) > 1
+        for: 10m
+        labels: { severity: ticket }
+        annotations:
+          summary: "{{ $labels.service_name }}: p95 latency {{ $value | humanizeDuration }}"
+          runbook_url: docs/runbook.md#omsslowrequests
+      - alert: OmsRateLimitingSpike
+        expr: sum(rate(aspnetcore_rate_limiting_requests_total{aspnetcore_rate_limiting_result!="acquired"}[5m])) > 5
+        for: 10m
+        labels: { severity: ticket }
+        annotations:
+          summary: "The gateway rejects {{ $value | humanize }} requests/s with 429"
+          runbook_url: docs/runbook.md#omsratelimitingspike
+
+  - name: oms-messaging
+    rules:
+      - alert: OmsMessagesDeadLettered
+        expr: sum by (service_name, messaging_message_type) (increase(oms_messaging_processed_total{oms_outcome="dead_lettered"}[10m])) > 0
+        labels: { severity: page }
+        annotations:
+          summary: "{{ $labels.service_name }} dead-lettered {{ $labels.messaging_message_type }}"
+          runbook_url: docs/runbook.md#omsmessagesdeadlettered
+      - alert: OmsMessageRetriesHigh
+        expr: |
+          sum by (service_name) (rate(oms_messaging_processed_total{oms_outcome="retried"}[5m]))
+            / sum by (service_name) (rate(oms_messaging_processed_total[5m])) > 0.2
+        for: 10m
+        labels: { severity: ticket }
+        annotations:
+          summary: "{{ $labels.service_name }} retries {{ $value | humanizePercentage }} of its messages"
+          runbook_url: docs/runbook.md#omsmessageretrieshigh
+      - alert: OmsOutboxPublishFailing
+        expr: sum by (service_name, messaging_system) (rate(oms_messaging_published_total{oms_outcome="failed"}[5m])) > 0
+        for: 5m
+        labels: { severity: page }
+        annotations:
+          summary: "{{ $labels.service_name }} can't publish to {{ $labels.messaging_system }}: the outbox is growing"
+          runbook_url: docs/runbook.md#omsoutboxpublishfailing
+
+  - name: oms-runtime
+    rules:
+      - alert: OmsServiceStoppedReporting
+        expr: group by (service_name) (target_info offset 10m) unless group by (service_name) (target_info)
+        labels: { severity: page }
+        annotations:
+          summary: "{{ $labels.service_name }} sent telemetry 10 minutes ago and nothing since"
+          runbook_url: docs/runbook.md#omsservicestoppedreporting
+      - alert: OmsThreadPoolStarvation
+        expr: max by (service_name) (dotnet_thread_pool_queue_length_total) > 100
+        for: 5m
+        labels: { severity: ticket }
+        annotations:
+          summary: "{{ $labels.service_name }} has {{ $value }} work items queued on the thread pool"
+          runbook_url: docs/runbook.md#omsthreadpoolstarvation
+      - alert: OmsTelemetryPipelineDown
+        expr: up{job="otel-collector"} == 0
+        for: 2m
+        labels: { severity: page }
+        annotations:
+          summary: "Prometheus can't scrape the OpenTelemetry Collector: every other alert is blind"
+          runbook_url: docs/runbook.md#omstelemetrypipelinedown

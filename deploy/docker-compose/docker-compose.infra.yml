@@ -100,6 +100,7 @@ services:
     command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=7d"]
     volumes:
       - ../helm/oms-infra/files/observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ../helm/oms-infra/files/observability/alerts.yml:/etc/prometheus/alerts.yml:ro
       - prometheus-data:/prometheus
     ports: ["9090:9090"]
     depends_on: [otel-collector]
