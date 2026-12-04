@@ -63,15 +63,13 @@ var app = builder.Build();
 
 app.UseServiceDefaults("Identity API");
 
-if (app.Configuration.GetValue<bool>("Database:ApplyMigrationsOnStartup"))
-{
-    await app.Services.MigrateDatabaseAsync<IdentityDbContext>();
-    await IdentitySeeder.SeedAsync(app.Services, app.Configuration);
-}
-
 app.MapIdentityEndpoints();
 
-await app.RunAsync();
+await app.RunServiceAsync(async services =>
+{
+    await services.MigrateDatabaseAsync<IdentityDbContext>();
+    await IdentitySeeder.SeedAsync(services, app.Configuration);
+});
 
 /// <summary>Exposed for WebApplicationFactory in tests.</summary>
 public partial class Program;

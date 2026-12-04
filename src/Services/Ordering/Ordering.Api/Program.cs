@@ -14,14 +14,9 @@ var app = builder.Build();
 
 app.UseServiceDefaults("Ordering API");
 
-if (app.Configuration.GetValue<bool>("Database:ApplyMigrationsOnStartup"))
-{
-    await app.Services.MigrateOrderingDatabaseAsync();
-}
-
 app.MapOrderEndpoints();
 
-await app.RunAsync();
+await app.RunServiceAsync(services => services.MigrateOrderingDatabaseAsync());
 
 /// <summary>Exposed for WebApplicationFactory in integration tests.</summary>
 public partial class Program;

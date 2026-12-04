@@ -35,11 +35,6 @@ var app = builder.Build();
 
 app.UseServiceDefaults("Tracking API");
 
-if (app.Configuration.GetValue<bool>("Database:ApplyMigrationsOnStartup"))
-{
-    await app.Services.MigrateDatabaseAsync<TrackingDbContext>();
-}
-
 app.MapHub<TrackingHub>("/hubs/tracking");
 
 // The same snapshot over HTTP, for clients that can't (or don't yet) hold a SignalR connection.
@@ -57,7 +52,7 @@ app.MapGet("/api/v1/tracking/{orderId:guid}", async (Guid orderId, TrackingDbCon
     .Produces<TrackingSnapshot>()
     .ProducesProblem(StatusCodes.Status404NotFound);
 
-await app.RunAsync();
+await app.RunServiceAsync(services => services.MigrateDatabaseAsync<TrackingDbContext>());
 
 /// <summary>Exposed for WebApplicationFactory in tests.</summary>
 public partial class Program;

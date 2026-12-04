@@ -30,14 +30,9 @@ var app = builder.Build();
 
 app.UseServiceDefaults("Payment API");
 
-if (app.Configuration.GetValue<bool>("Database:ApplyMigrationsOnStartup"))
-{
-    await app.Services.MigrateDatabaseAsync<PaymentDbContext>();
-}
-
 app.MapPaymentEndpoints();
 
-await app.RunAsync();
+await app.RunServiceAsync(services => services.MigrateDatabaseAsync<PaymentDbContext>());
 
 /// <summary>Exposed for WebApplicationFactory in tests.</summary>
 public partial class Program;

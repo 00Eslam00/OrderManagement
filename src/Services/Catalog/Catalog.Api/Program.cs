@@ -28,14 +28,9 @@ var app = builder.Build();
 
 app.UseServiceDefaults("Catalog API");
 
-if (app.Configuration.GetValue<bool>("Database:ApplyMigrationsOnStartup"))
-{
-    await app.Services.MigrateDatabaseAsync<CatalogDbContext>();
-}
-
 app.MapProductEndpoints();
 
-await app.RunAsync();
+await app.RunServiceAsync(services => services.MigrateDatabaseAsync<CatalogDbContext>());
 
 /// <summary>Exposed for WebApplicationFactory in integration tests.</summary>
 public partial class Program;

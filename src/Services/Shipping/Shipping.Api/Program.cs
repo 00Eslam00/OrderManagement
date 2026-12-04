@@ -29,14 +29,9 @@ var app = builder.Build();
 
 app.UseServiceDefaults("Shipping API");
 
-if (app.Configuration.GetValue<bool>("Database:ApplyMigrationsOnStartup"))
-{
-    await app.Services.MigrateDatabaseAsync<ShippingDbContext>();
-}
-
 app.MapShipmentEndpoints();
 
-await app.RunAsync();
+await app.RunServiceAsync(services => services.MigrateDatabaseAsync<ShippingDbContext>());
 
 /// <summary>Exposed for WebApplicationFactory in tests.</summary>
 public partial class Program;
