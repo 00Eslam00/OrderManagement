@@ -117,6 +117,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Tracking.Tests", "tests\Ser
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Tracking.IntegrationTests", "tests\Services\Tracking\Tracking.IntegrationTests\Tracking.IntegrationTests.csproj", "{526454F7-178E-4919-B57B-0479AC8D680D}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Deploy.Tests", "tests\Deploy.Tests\Deploy.Tests.csproj", "{92E114AB-1C82-410B-9A79-277C9FB6A82E}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -679,6 +681,18 @@ Global
 		{526454F7-178E-4919-B57B-0479AC8D680D}.Release|x64.Build.0 = Release|Any CPU
 		{526454F7-178E-4919-B57B-0479AC8D680D}.Release|x86.ActiveCfg = Release|Any CPU
 		{526454F7-178E-4919-B57B-0479AC8D680D}.Release|x86.Build.0 = Release|Any CPU
+		{92E114AB-1C82-410B-9A79-277C9FB6A82E}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{92E114AB-1C82-410B-9A79-277C9FB6A82E}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{92E114AB-1C82-410B-9A79-277C9FB6A82E}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{92E114AB-1C82-410B-9A79-277C9FB6A82E}.Debug|x64.Build.0 = Debug|Any CPU
+		{92E114AB-1C82-410B-9A79-277C9FB6A82E}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{92E114AB-1C82-410B-9A79-277C9FB6A82E}.Debug|x86.Build.0 = Debug|Any CPU
+		{92E114AB-1C82-410B-9A79-277C9FB6A82E}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{92E114AB-1C82-410B-9A79-277C9FB6A82E}.Release|Any CPU.Build.0 = Release|Any CPU
+		{92E114AB-1C82-410B-9A79-277C9FB6A82E}.Release|x64.ActiveCfg = Release|Any CPU
+		{92E114AB-1C82-410B-9A79-277C9FB6A82E}.Release|x64.Build.0 = Release|Any CPU
+		{92E114AB-1C82-410B-9A79-277C9FB6A82E}.Release|x86.ActiveCfg = Release|Any CPU
+		{92E114AB-1C82-410B-9A79-277C9FB6A82E}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -739,5 +753,6 @@ Global
 		{5DDA2D41-4B3F-4502-B776-685A422B135C} = {4E97729A-C2DF-5990-EA33-8F909D65E19E}
 		{DF149CD5-0356-4A75-A4FD-3F390024D5FC} = {4E97729A-C2DF-5990-EA33-8F909D65E19E}
 		{526454F7-178E-4919-B57B-0479AC8D680D} = {4E97729A-C2DF-5990-EA33-8F909D65E19E}
+		{92E114AB-1C82-410B-9A79-277C9FB6A82E} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
 	EndGlobalSection
 EndGlobal

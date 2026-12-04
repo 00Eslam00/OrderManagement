@@ -26,6 +26,11 @@ jobs:
           path: ~/.nuget/packages
           key: nuget-${{ runner.os }}-${{ hashFiles('**/Directory.Packages.props', '**/*.csproj') }}
 
+      # Deploy.Tests render the Helm charts.
+      - uses: azure/setup-helm@v4
+        with:
+          version: v4.3.2
+
       - run: dotnet restore
       - run: dotnet build --no-restore -c Release
       # Docker is available on ubuntu runners, so Testcontainers integration tests run here too.
@@ -54,3 +59,36 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+
+  # Every image builds from the same recipes as compose and Kubernetes (deploy/docker). Pushing to a registry and
+  # deploying come with the release pipeline (Phase 9).
+  images:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: identity, project: src/Services/Identity/Identity.Api }
+          - { name: catalog, project: src/Services/Catalog/Catalog.Api }
+          - { name: inventory, project: src/Services/Inventory/Inventory.Api }
+          - { name: ordering, project: src/Services/Ordering/Ordering.Api }
+          - { name: payment, project: src/Services/Payment/Payment.Api }
+          - { name: shipping, project: src/Services/Shipping/Shipping.Api }
+          - { name: tracking, project: src/Services/Tracking/Tracking.Api }
+          - { name: gateway, project: src/Gateway/Gateway.Api }
+          - { name: web, project: "", dockerfile: deploy/docker/web.Dockerfile }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.dockerfile || 'deploy/docker/service.Dockerfile' }}
+          build-args: |
+            PROJECT=${{ matrix.project }}
+            VERSION=${{ github.sha }}
+            REVISION=${{ github.sha }}
+          tags: oms/${{ matrix.name }}:${{ github.sha }}
+          push: false
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
