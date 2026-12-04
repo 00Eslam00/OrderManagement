@@ -1,0 +1,117 @@
+# The whole system in containers: the infrastructure (included below) plus every service, the gateway and the UI,
+# built from deploy/docker. The images are the ones Kubernetes runs (oms/<service>:dev).
+#   docker compose -f deploy/docker-compose/docker-compose.yml up -d --build
+#   UI: http://localhost:5173   API: http://localhost:5100   (stop the IDE-run services first: same ports)
+name: oms
+
+include:
+  - docker-compose.infra.yml
+
+x-build: &build
+  context: ../..
+  dockerfile: deploy/docker/service.Dockerfile
+
+# Development: Scalar/OpenAPI pages, migrations on startup, a generated signing key. appsettings.Development.json
+# is not in the images (.dockerignore), so everything else comes from these variables.
+x-env: &env
+  ASPNETCORE_ENVIRONMENT: Development
+  Database__ApplyMigrationsOnStartup: "true"
+  Auth__Authority: http://identity:8080
+  Auth__RequireHttpsMetadata: "false"
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+  ConnectionStrings__RabbitMq: amqp://${RABBITMQ_USER:-oms}:${RABBITMQ_PASSWORD:-oms}@rabbitmq:5672
+  ConnectionStrings__Kafka: kafka:29092
+  ConnectionStrings__Redis: redis:6379
+
+x-service: &service
+  restart: unless-stopped
+  depends_on:
+    sqlserver: { condition: service_healthy }
+    rabbitmq: { condition: service_healthy }
+    kafka: { condition: service_healthy }
+    redis: { condition: service_healthy }
+
+services:
+  # The dev signing key is written to a volume; make it writable for the image's non-root user (uid 1654).
+  identity-keys:
+    image: busybox:1.37
+    command: ["chown", "-R", "1654:1654", "/keys"]
+    volumes: [identity-keys:/keys]
+
+  identity:
+    <<: *service
+    image: oms/identity:dev
+    build: { <<: *build, args: { PROJECT: src/Services/Identity/Identity.Api } }
+    environment:
+      <<: *env
+      ConnectionStrings__Identity: "Database=Identity;Server=sqlserver,1433;User Id=sa;Password=${MSSQL_SA_PASSWORD:-Dev_Passw0rd!};TrustServerCertificate=True;Encrypt=True"
+      Identity__SigningKey__Path: /keys/identity-signing.pem
+      Identity__SeedAdmin__Email: admin@oms.local
+      Identity__SeedAdmin__Password: Admin_Passw0rd!
+    volumes: [identity-keys:/keys]
+    depends_on:
+      sqlserver: { condition: service_healthy }
+      identity-keys: { condition: service_completed_successfully }
+
+  catalog:
+    <<: *service
+    image: oms/catalog:dev
+    build: { <<: *build, args: { PROJECT: src/Services/Catalog/Catalog.Api } }
+    environment: { <<: *env, ConnectionStrings__Catalog: "Database=Catalog;Server=sqlserver,1433;User Id=sa;Password=${MSSQL_SA_PASSWORD:-Dev_Passw0rd!};TrustServerCertificate=True;Encrypt=True" }
+
+  inventory:
+    <<: *service
+    image: oms/inventory:dev
+    build: { <<: *build, args: { PROJECT: src/Services/Inventory/Inventory.Api } }
+    environment: { <<: *env, ConnectionStrings__Inventory: "Database=Inventory;Server=sqlserver,1433;User Id=sa;Password=${MSSQL_SA_PASSWORD:-Dev_Passw0rd!};TrustServerCertificate=True;Encrypt=True" }
+
+  ordering:
+    <<: *service
+    image: oms/ordering:dev
+    build: { <<: *build, args: { PROJECT: src/Services/Ordering/Ordering.Api } }
+    environment: { <<: *env, ConnectionStrings__Ordering: "Database=Ordering;Server=sqlserver,1433;User Id=sa;Password=${MSSQL_SA_PASSWORD:-Dev_Passw0rd!};TrustServerCertificate=True;Encrypt=True" }
+
+  payment:
+    <<: *service
+    image: oms/payment:dev
+    build: { <<: *build, args: { PROJECT: src/Services/Payment/Payment.Api } }
+    environment: { <<: *env, ConnectionStrings__Payment: "Database=Payment;Server=sqlserver,1433;User Id=sa;Password=${MSSQL_SA_PASSWORD:-Dev_Passw0rd!};TrustServerCertificate=True;Encrypt=True" }
+
+  shipping:
+    <<: *service
+    image: oms/shipping:dev
+    build: { <<: *build, args: { PROJECT: src/Services/Shipping/Shipping.Api } }
+    environment: { <<: *env, ConnectionStrings__Shipping: "Database=Shipping;Server=sqlserver,1433;User Id=sa;Password=${MSSQL_SA_PASSWORD:-Dev_Passw0rd!};TrustServerCertificate=True;Encrypt=True" }
+
+  tracking:
+    <<: *service
+    image: oms/tracking:dev
+    build: { <<: *build, args: { PROJECT: src/Services/Tracking/Tracking.Api } }
+    environment: { <<: *env, ConnectionStrings__Tracking: "Database=Tracking;Server=sqlserver,1433;User Id=sa;Password=${MSSQL_SA_PASSWORD:-Dev_Passw0rd!};TrustServerCertificate=True;Encrypt=True" }
+
+  gateway:
+    image: oms/gateway:dev
+    restart: unless-stopped
+    build: { <<: *build, args: { PROJECT: src/Gateway/Gateway.Api } }
+    environment:
+      <<: *env
+      ReverseProxy__Clusters__identity__Destinations__primary__Address: http://identity:8080/
+      ReverseProxy__Clusters__ordering__Destinations__primary__Address: http://ordering:8080/
+      ReverseProxy__Clusters__catalog__Destinations__primary__Address: http://catalog:8080/
+      ReverseProxy__Clusters__inventory__Destinations__primary__Address: http://inventory:8080/
+      ReverseProxy__Clusters__payment__Destinations__primary__Address: http://payment:8080/
+      ReverseProxy__Clusters__shipping__Destinations__primary__Address: http://shipping:8080/
+      ReverseProxy__Clusters__tracking__Destinations__primary__Address: http://tracking:8080/
+      Gateway__TrustedProxies__0: 172.16.0.0/12 # the web container (Docker networks)
+    ports: ["5100:8080"]
+    depends_on: [identity, catalog, inventory, ordering, payment, shipping, tracking]
+
+  web:
+    image: oms/web:dev
+    restart: unless-stopped
+    build: { context: ../.., dockerfile: deploy/docker/web.Dockerfile }
+    ports: ["5173:8080"]
+    depends_on: [gateway]
+
+volumes:
+  identity-keys:

@@ -1,0 +1,21 @@
+# Only global.json, Directory.*.props, .editorconfig, src/ and web/ (and deploy/docker for nginx) are needed.
+**/bin/
+**/obj/
+**/node_modules/
+**/dist/
+**/*.tsbuildinfo
+**/keys/
+**/.vs/
+**/.idea/
+**/TestResults/
+.git/
+.github/
+docs/
+requests/
+tests/
+deploy/
+!deploy/docker/
+**/*.md
+**/.env
+**/appsettings.Development.json
+**/Properties/launchSettings.json
