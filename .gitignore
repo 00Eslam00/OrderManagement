@@ -495,3 +495,6 @@ $RECYCLE.BIN/
 # Tracking UI build output
 web/tracking-ui/dist/
 web/tracking-ui/*.tsbuildinfo
+
+
+steps.md
