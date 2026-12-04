@@ -1,6 +1,6 @@
 # ADR-0016: Health probes, resilience and graceful shutdown
 
-- Status: Accepted
+- Status: Accepted, amended by ADR-0018 (broker checks report Degraded)
 - Date: 2026-12-03
 
 ## Context
@@ -23,10 +23,12 @@ time (deploys, scale-in, node drains). Today:
 | `/health/ready` | database, `rabbitmq`, `kafka`, `shutdown` | readiness: route traffic only to instances that can do the work |
 | `/health` | same as ready | kept for scripts and older docs |
 
-- `rabbitmq` is ready once the service queue is consumed over an open connection. It is unready while the client
-  recovers a lost connection.
-- `kafka` is ready once the consumer has its partitions. A later broker outage doesn't flip it: consumption just
-  pauses and resumes from committed offsets.
+- `rabbitmq` is healthy once the service queue is consumed over an open connection. ~~It is unready while the
+  client recovers a lost connection.~~ **Amended (ADR-0018):** without a connection it reports **Degraded**, which
+  keeps the instance ready. The chaos tests showed that pulling every pod out of rotation during a RabbitMQ outage
+  turned a delay into an outage, although the outbox could have accepted the work.
+- `kafka` is healthy once the consumer has its partitions, and Degraded while it waits for them (amended the same
+  way). A later broker outage doesn't flip it: consumption just pauses and resumes from committed offsets.
 - `shutdown` goes unhealthy as soon as shutdown starts.
 - The ready response is JSON with each check's status and description.
 
@@ -76,7 +78,8 @@ Microsoft.Extensions 10/11 onto net9.
 
 ## Consequences
 
-- A database or broker outage makes instances unready (no traffic) instead of restarting them in a loop.
+- A database outage makes instances unready (no traffic) instead of restarting them in a loop. A broker outage
+  only shows as Degraded (ADR-0018).
 - Deploys don't redo work: in-flight messages complete. Nothing is lost either way, because the inbox and
   at-least-once delivery already guaranteed that.
 - Tuning note: under a long processor outage the RabbitMQ retry tiers (1 s, 5 s, 30 s) can be used up while the

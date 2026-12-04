@@ -21,18 +21,18 @@ public sealed class HealthTests(MessagingFixture fixture)
     }
 
     [Fact]
-    public async Task A_service_whose_consumer_has_not_started_is_not_ready()
+    public async Task A_service_whose_consumer_has_not_started_is_degraded_but_keeps_serving()
     {
         var check = new RabbitMqHealthCheck(new RabbitMqReadiness(), fixture.Services.GetRequiredService<RabbitMqConnection>(), Options());
 
         var result = await check.CheckHealthAsync(new HealthCheckContext(), Ct);
 
-        result.Status.ShouldBe(HealthStatus.Unhealthy);
+        result.Status.ShouldBe(HealthStatus.Degraded); // the outbox accepts work while the broker is away (ADR-0018)
         result.Description.ShouldBe("Not consuming yet");
     }
 
     [Fact]
-    public async Task A_lost_broker_connection_makes_the_service_unready()
+    public async Task A_lost_broker_connection_degrades_the_service_without_taking_it_out_of_rotation()
     {
         var neverConnected = new RabbitMqConnection(
             fixture.Services.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>(), Options(), NullLogger<RabbitMqConnection>.Instance);
@@ -41,7 +41,7 @@ public sealed class HealthTests(MessagingFixture fixture)
 
         var result = await new RabbitMqHealthCheck(ready, neverConnected, Options()).CheckHealthAsync(new HealthCheckContext(), Ct);
 
-        result.Status.ShouldBe(HealthStatus.Unhealthy);
+        result.Status.ShouldBe(HealthStatus.Degraded); // the outbox accepts work while the broker is away (ADR-0018)
         result.Description.ShouldBe("No open connection to RabbitMQ");
     }
 

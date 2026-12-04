@@ -79,4 +79,23 @@ public sealed class HealthProbeTests : IAsyncLifetime
         await stopping.CancelAsync();
         (await check.CheckHealthAsync(new HealthCheckContext(), Ct)).Status.ShouldBe(HealthStatus.Unhealthy);
     }
+
+    [Fact]
+    public async Task A_degraded_dependency_keeps_the_instance_ready_and_shows_in_the_report()
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
+        builder.WebHost.UseTestServer();
+        builder.Configuration.AddInMemoryCollection(TestTokens.Instance.ServiceSettings);
+        builder.AddServiceDefaults();
+        builder.Services.AddHealthChecks().AddCheck("broker", () => HealthCheckResult.Degraded("No open connection to RabbitMQ"));
+        await using var app = builder.Build();
+        app.UseServiceDefaults("Test API");
+        await app.StartAsync(Ct);
+
+        var response = await app.GetTestClient().GetAsync("/health/ready", Ct);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK, "a broker outage must not pull an instance that can still take work");
+        var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct)).RootElement;
+        body.GetProperty("status").GetString().ShouldBe("Degraded");
+    }
 }

@@ -16,11 +16,11 @@ public sealed class HealthTests(StreamingFixture fixture)
     }
 
     [Fact]
-    public async Task A_consumer_still_joining_its_group_is_not_ready()
+    public async Task A_consumer_still_joining_its_group_is_degraded_but_keeps_serving()
     {
         var result = await new KafkaHealthCheck(new KafkaReadiness()).CheckHealthAsync(new HealthCheckContext(), Ct);
 
-        result.Status.ShouldBe(HealthStatus.Unhealthy);
+        result.Status.ShouldBe(HealthStatus.Degraded);
         result.Description.ShouldBe("Waiting for partition assignment");
     }
 }
