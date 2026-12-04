@@ -21,7 +21,7 @@ Decisions are recorded as ADRs in [`docs/adr`](adr).
 | Live tracking | SignalR + Redis backplane, React UI |
 | Observability | OpenTelemetry → Collector → Jaeger (traces), Prometheus/Grafana (metrics), Seq (logs) ([ADR-0015](adr/0015-observability-with-opentelemetry.md)) |
 | Containers | Docker images for SQL Server, Redis, RabbitMQ, Kafka (local: Docker Desktop) |
-| Orchestration | Kubernetes (kind), Helm |
+| Orchestration | Kubernetes (Docker Desktop locally), Helm, KEDA, Gateway API |
 | CI/CD | GitHub Actions |
 | Tests | xUnit, Shouldly, NSubstitute, Bogus, Testcontainers, WebApplicationFactory, NetArchTest, Verify, k6 |
 
@@ -64,7 +64,7 @@ Application, ADRs for significant decisions, README updated.
 | 5 ✅ | Identity & Gateway | Custom Identity service (JWT + refresh tokens), YARP, policies, rate limiting |
 | 6 ✅ | SignalR tracking | Tracking hub, per-order groups, Redis backplane, reconnect snapshots, React UI |
 | 7 ✅ | Observability & resilience | Traces across HTTP/RabbitMQ/Kafka, dashboards, health probes, Polly, graceful shutdown |
-| 8 | Docker & Kubernetes | Hardened images, Helm charts, kind cluster, HPA/KEDA, Gateway API |
+| 8 ✅ | Docker & Kubernetes | Hardened images, Helm charts, Docker Desktop cluster, migrations in init containers, HPA/KEDA, Gateway API |
 | 9 | Hardening | E2E suite, k6 load tests, chaos tests, full CI/CD, C4 docs and runbook |
 
 The Analytics consumer was dropped from scope.

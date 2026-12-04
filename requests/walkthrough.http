@@ -100,3 +100,7 @@ GET http://localhost:5101/health/ready
 
 # Observability: the trace of step 7 is in Jaeger (http://localhost:16686, service "gateway"), its logs in Seq
 # (http://localhost:5341, filter by TraceId) and the numbers in Grafana (http://localhost:3000, "OMS overview").
+#
+# Kubernetes (deploy/k8s/deploy.ps1) and the full compose stack serve the gateway on the same http://localhost:5100,
+# so this whole file runs unchanged against them. Steps 14-15 reach a service directly; in the cluster use
+#   kubectl -n oms port-forward deploy/ordering 5101:8080

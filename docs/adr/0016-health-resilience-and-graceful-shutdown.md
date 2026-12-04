@@ -71,7 +71,7 @@ Microsoft.Extensions 10/11 onto net9.
   1. On stop it stops consuming and stops in-place retries.
   2. The event in hand finishes and **commits its offset**.
   3. If the timeout runs out it is interrupted and left uncommitted for the partition's next owner.
-- **Readiness** turns unhealthy at the start of shutdown. In Kubernetes (Phase 8) a short `preStop` delay gives
+- **Readiness** turns unhealthy at the start of shutdown. In Kubernetes a short `preStop` delay (5 s, ADR-0017) gives
   endpoints time to update before the process stops accepting work.
 
 ## Consequences

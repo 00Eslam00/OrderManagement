@@ -10,7 +10,8 @@ test-first.
 ## Prerequisites
 
 - .NET SDK 9.0.3xx (pinned in `global.json`)
-- Docker Desktop (local infrastructure and Testcontainers-based integration tests)
+- Docker Desktop (local infrastructure and Testcontainers-based integration tests). For Kubernetes: its built-in
+  cluster in **kubeadm** mode, and [Helm](https://helm.sh) 3.14+ (the chart tests skip without it)
 
 ## Run the tests
 
@@ -48,7 +49,10 @@ src/Gateway/          YARP gateway: the single entry point
 requests/             walkthrough.http: the whole flow through the gateway
 web/tracking-ui/      React app: follow an order live on a map
 tests/                unit, integration, architecture and end-to-end tests
-deploy/               docker-compose (infra + observability: collector, Prometheus, Grafana dashboards), later Helm charts
+deploy/docker/        container images: one Dockerfile for every .NET service, one for the UI (nginx)
+deploy/docker-compose/ infra compose, and the whole system in compose
+deploy/helm/          charts: oms-infra (dev infrastructure + observability configs), oms (the application)
+deploy/k8s/           build-images, deploy and port-forward scripts
 docs/                 plan and ADRs
 ```
 
@@ -238,6 +242,60 @@ Resilience and shutdown ([ADR-0016](docs/adr/0016-health-resilience-and-graceful
 
 - **Graceful shutdown:** on stop, consumers take no new messages, let in-flight ones finish and ack or commit
   (within `Shutdown:Timeout`, 30 s), and requeue only what can't finish in time.
+
+## Docker and Kubernetes (Phase 8)
+
+The same images run in compose and Kubernetes ([ADR-0017](docs/adr/0017-containers-and-kubernetes.md)).
+
+- **Images:**
+  - .NET services use chiseled Ubuntu: no shell, non-root, read-only binaries, about 175 MB.
+  - The UI runs on unprivileged nginx. It proxies `/api` and `/hubs` to the gateway and sends security headers.
+- **Migrations** run in each pod's init container, from the same image with `--Database:MigrateAndExit=true`. The
+  API starts only against an up-to-date schema.
+- **Charts:** `oms-infra` holds the dev infrastructure and the observability stack; `oms` holds the eight services
+  and the UI.
+  - **Hardening:** pods run as non-root with a read-only root filesystem, no capabilities and no service-account
+    token. Credentials come from Secrets.
+  - **Probes and shutdown:** liveness and readiness probes, `preStop` sleep, and a grace period that covers the
+    drain.
+  - **Scaling:** HPAs for the gateway, catalog and ordering. With KEDA, the message-driven services scale on queue
+    length or consumer lag instead.
+  - **Availability and network:** PDBs, and network policies (only the gateway reaches the services).
+  - **Exposure:** LoadBalancer Services or Gateway API.
+
+**Whole system in compose** (stop the IDE-run services first; same ports):
+
+```powershell
+docker compose -f deploy/docker-compose/docker-compose.yml up -d --build
+```
+
+**Kubernetes (Docker Desktop, kubeadm mode)**, with the compose stack stopped:
+
+```powershell
+./deploy/k8s/build-images.ps1
+```
+
+```powershell
+./deploy/k8s/deploy.ps1
+```
+
+Both paths give the same addresses:
+
+- UI: http://localhost:5173
+- API: http://localhost:5100
+- `./deploy/k8s/port-forward.ps1` opens Grafana, Jaeger, Seq, Prometheus and RabbitMQ on their usual ports.
+
+Remove the deployment with:
+
+```powershell
+helm uninstall oms oms-infra -n oms
+```
+
+```powershell
+kubectl delete ns oms
+```
+
+The Identity signing-key Secret is kept on uninstall; deleting the namespace removes it.
 
 ## Running the services
 
