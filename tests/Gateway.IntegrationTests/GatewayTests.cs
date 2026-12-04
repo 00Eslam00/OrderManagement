@@ -178,3 +178,60 @@ public sealed class GatewayTests(GatewayFactory factory)
             "traffic returns once the service is ready again");
     }
 }
+
+/// <summary>
+/// In a cluster every request reaches the gateway through a proxy (the web pod's nginx, a load balancer). Unless the
+/// gateway trusts X-Forwarded-For from those proxies, all users share one per-address login budget.
+/// </summary>
+public sealed class ForwardedClientAddressTests(GatewayFactory factory)
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private async Task<HttpStatusCode> Login(string connectingAddress, string? forwardedFor)
+    {
+        var message = new HttpRequestMessage(HttpMethod.Post, "/api/v1/auth/login")
+        {
+            Content = new StringContent("""{"email":"a@b.c","password":"x"}""", System.Text.Encoding.UTF8, "application/json"),
+        };
+        message.Headers.Add(GatewayFactory.ClientIpHeader, connectingAddress);
+        if (forwardedFor is not null)
+        {
+            message.Headers.Add("X-Forwarded-For", forwardedFor);
+        }
+
+        return (await factory.CreateClient().SendAsync(message, Ct)).StatusCode;
+    }
+
+    private static string RandomAddress(string prefix) => $"{prefix}.{Random.Shared.Next(2, 250)}";
+
+    [Fact]
+    public async Task Behind_a_trusted_proxy_each_client_gets_its_own_login_budget()
+    {
+        var proxy = RandomAddress("10.20.30");
+        var greedy = RandomAddress("203.0.113");
+        var other = greedy == "203.0.113.1" ? "203.0.113.250" : "203.0.113.1";
+
+        var statuses = new List<HttpStatusCode>();
+        for (var i = 0; i <= GatewayFactory.AuthLimit; i++)
+        {
+            statuses.Add(await Login(proxy, greedy));
+        }
+
+        statuses[^1].ShouldBe(HttpStatusCode.TooManyRequests, "the greedy client used up its own budget");
+        (await Login(proxy, other)).ShouldBe(HttpStatusCode.OK, "another client behind the same proxy is unaffected");
+    }
+
+    [Fact]
+    public async Task X_forwarded_for_from_an_untrusted_caller_is_ignored()
+    {
+        // Otherwise anyone could dodge the limit by inventing a new address per request.
+        var caller = RandomAddress("192.0.2");
+        var statuses = new List<HttpStatusCode>();
+        for (var i = 0; i <= GatewayFactory.AuthLimit; i++)
+        {
+            statuses.Add(await Login(caller, RandomAddress("203.0.113")));
+        }
+
+        statuses[^1].ShouldBe(HttpStatusCode.TooManyRequests);
+    }
+}

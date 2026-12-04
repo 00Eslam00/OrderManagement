@@ -93,6 +93,7 @@ public sealed class GatewayFactory : WebApplicationFactory<Program>, IAsyncLifet
         }
 
         builder.UseSetting("Gateway:RateLimits:PerUser:PermitLimit", PerUserLimit.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        builder.UseSetting("Gateway:TrustedProxies:0", TrustedProxyNetwork);
         builder.UseSetting("Gateway:RateLimits:Auth:PermitLimit", AuthLimit.ToString(System.Globalization.CultureInfo.InvariantCulture));
         foreach (var (key, value) in TestTokens.Instance.ServiceSettings)
         {
@@ -104,6 +105,9 @@ public sealed class GatewayFactory : WebApplicationFactory<Program>, IAsyncLifet
     }
 
     public const string ClientIpHeader = "X-Test-Client-Ip";
+
+    /// <summary>Where the gateway's proxies (nginx, the cluster's load balancer) live in these tests.</summary>
+    public const string TrustedProxyNetwork = "10.0.0.0/8";
 
     private sealed class ClientAddressFromHeader : IStartupFilter
     {
