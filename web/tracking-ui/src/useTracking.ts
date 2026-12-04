@@ -1,4 +1,10 @@
-import { HubConnectionBuilder, HubConnectionState, LogLevel, type HubConnection } from "@microsoft/signalr";
+import {
+  HttpTransportType,
+  HubConnectionBuilder,
+  HubConnectionState,
+  LogLevel,
+  type HubConnection,
+} from "@microsoft/signalr";
 import { useEffect, useState } from "react";
 import {
   applyCourierMoved,
@@ -28,7 +34,13 @@ export function useTracking(orderId: string, token: string) {
 
     const hub: HubConnection = new HubConnectionBuilder()
       // Browsers can't put headers on a WebSocket, so the client sends ?access_token= (accepted on /hubs only).
-      .withUrl("/hubs/tracking", { accessTokenFactory: () => token })
+      // WebSockets only, without the negotiate round trip: with several Tracking pods behind a Kubernetes Service,
+      // negotiate and connect could land on different pods. One long-lived socket needs no sticky sessions.
+      .withUrl("/hubs/tracking", {
+        accessTokenFactory: () => token,
+        skipNegotiation: true,
+        transport: HttpTransportType.WebSockets,
+      })
       .withAutomaticReconnect([0, 1000, 2000, 5000, 10000])
       .configureLogging(LogLevel.Warning)
       .build();
