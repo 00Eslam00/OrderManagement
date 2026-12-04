@@ -1,0 +1,17 @@
+# Docker Desktop's Kubernetes: images from the local Docker engine, LoadBalancer Services on localhost, and the
+# same dev admin account as appsettings.Development.json.
+#   helm upgrade --install oms deploy/helm/oms -n oms -f deploy/helm/oms/values-local.yaml
+image:
+  pullPolicy: Never # built by deploy/k8s/build-images.ps1; never try a registry
+
+identity:
+  seedAdmin:
+    password: Admin_Passw0rd!
+
+expose:
+  loadBalancer:
+    enabled: true
+
+# Pods and the Docker Desktop load balancer (which arrives from the node network) proxy to the gateway.
+gateway:
+  trustedProxies: ["10.0.0.0/8", "192.168.0.0/16"]

@@ -1,0 +1,279 @@
+{{- if .Values.observability.enabled }}
+{{- $o := .Values.observability }}
+# The same collector, Prometheus and Grafana configuration files as docker compose (files/observability), so the
+# services' telemetry looks identical in both environments (ADR-0015).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: otel-collector
+  labels: {{- include "oms-infra.labels" . | nindent 4 }}
+data:
+  config.yaml: |-
+{{ .Files.Get "files/observability/otel-collector.yaml" | indent 4 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: otel-collector
+  labels: {{- include "oms-infra.labels" . | nindent 4 }}
+spec:
+  selector: {{- include "oms-infra.selector" "otel-collector" | nindent 4 }}
+  ports:
+    - { name: otlp-grpc, port: 4317, targetPort: 4317 }
+    - { name: otlp-http, port: 4318, targetPort: 4318 }
+    - { name: prometheus, port: 8889, targetPort: 8889 }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: otel-collector
+  labels: {{- include "oms-infra.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {{- include "oms-infra.selector" "otel-collector" | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "oms-infra.selector" "otel-collector" | nindent 8 }}
+      annotations:
+        checksum/config: {{ .Files.Get "files/observability/otel-collector.yaml" | sha256sum }}
+    spec:
+      containers:
+        - name: otel-collector
+          image: {{ $o.collector.image }}
+          args: ["--config=/etc/otelcol/config.yaml"]
+          ports:
+            - { containerPort: 4317 }
+            - { containerPort: 4318 }
+            - { containerPort: 8889 }
+          readinessProbe:
+            httpGet: { path: /, port: 13133 }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 512Mi }
+          volumeMounts:
+            - { name: config, mountPath: /etc/otelcol }
+      volumes:
+        - name: config
+          configMap: { name: otel-collector }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: jaeger
+  labels: {{- include "oms-infra.labels" . | nindent 4 }}
+spec:
+  selector: {{- include "oms-infra.selector" "jaeger" | nindent 4 }}
+  ports:
+    - { name: ui, port: 16686, targetPort: 16686 }
+    - { name: otlp-grpc, port: 4317, targetPort: 4317 }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: jaeger
+  labels: {{- include "oms-infra.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {{- include "oms-infra.selector" "jaeger" | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "oms-infra.selector" "jaeger" | nindent 8 }}
+    spec:
+      containers:
+        - name: jaeger
+          image: {{ $o.jaeger.image }}
+          ports:
+            - { containerPort: 16686 }
+            - { containerPort: 4317 }
+          readinessProbe:
+            httpGet: { path: /, port: 16686 }
+          resources:
+            requests: { cpu: 25m, memory: 128Mi }
+            limits: { memory: 512Mi } # in-memory trace storage: dev only
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prometheus
+  labels: {{- include "oms-infra.labels" . | nindent 4 }}
+data:
+  prometheus.yml: |-
+{{ .Files.Get "files/observability/prometheus.yml" | indent 4 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: prometheus
+  labels: {{- include "oms-infra.labels" . | nindent 4 }}
+spec:
+  selector: {{- include "oms-infra.selector" "prometheus" | nindent 4 }}
+  ports:
+    - { name: http, port: 9090, targetPort: 9090 }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: prometheus
+  labels: {{- include "oms-infra.labels" . | nindent 4 }}
+spec:
+  serviceName: prometheus
+  replicas: 1
+  selector:
+    matchLabels: {{- include "oms-infra.selector" "prometheus" | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "oms-infra.selector" "prometheus" | nindent 8 }}
+      annotations:
+        checksum/config: {{ .Files.Get "files/observability/prometheus.yml" | sha256sum }}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        fsGroup: 65534
+      containers:
+        - name: prometheus
+          image: {{ $o.prometheus.image }}
+          args:
+            - --config.file=/etc/prometheus/prometheus.yml
+            - --storage.tsdb.path=/prometheus
+            - --storage.tsdb.retention.time={{ $o.prometheus.retention }}
+          ports:
+            - { containerPort: 9090 }
+          readinessProbe:
+            httpGet: { path: /-/ready, port: 9090 }
+          resources:
+            requests: { cpu: 50m, memory: 256Mi }
+            limits: { memory: 768Mi }
+          volumeMounts:
+            - { name: config, mountPath: /etc/prometheus }
+            - { name: data, mountPath: /prometheus }
+      volumes:
+        - name: config
+          configMap: { name: prometheus }
+  volumeClaimTemplates:
+    {{- include "oms-infra.volumeClaim" (list $ "data" $o.prometheus.storage) | nindent 4 }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-provisioning
+  labels: {{- include "oms-infra.labels" . | nindent 4 }}
+data:
+  datasources.yaml: |-
+{{ .Files.Get "files/observability/grafana/provisioning/datasources/datasources.yaml" | indent 4 }}
+  dashboards.yaml: |-
+{{ .Files.Get "files/observability/grafana/provisioning/dashboards/dashboards.yaml" | indent 4 }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-dashboards
+  labels: {{- include "oms-infra.labels" . | nindent 4 }}
+data:
+  oms-overview.json: |-
+{{ .Files.Get "files/observability/grafana/dashboards/oms-overview.json" | indent 4 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: grafana
+  labels: {{- include "oms-infra.labels" . | nindent 4 }}
+spec:
+  selector: {{- include "oms-infra.selector" "grafana" | nindent 4 }}
+  ports:
+    - { name: http, port: 3000, targetPort: 3000 }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: grafana
+  labels: {{- include "oms-infra.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {{- include "oms-infra.selector" "grafana" | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "oms-infra.selector" "grafana" | nindent 8 }}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 472
+        fsGroup: 472
+      containers:
+        - name: grafana
+          image: {{ $o.grafana.image }}
+          env:
+            # Local dev only: open access, no login.
+            - { name: GF_AUTH_ANONYMOUS_ENABLED, value: "true" }
+            - { name: GF_AUTH_ANONYMOUS_ORG_ROLE, value: Admin }
+            - { name: GF_AUTH_DISABLE_LOGIN_FORM, value: "true" }
+            - { name: GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH, value: /var/lib/grafana/dashboards/oms-overview.json }
+          ports:
+            - { containerPort: 3000 }
+          readinessProbe:
+            httpGet: { path: /api/health, port: 3000 }
+          resources:
+            requests: { cpu: 25m, memory: 128Mi }
+            limits: { memory: 384Mi }
+          volumeMounts:
+            - { name: datasources, mountPath: /etc/grafana/provisioning/datasources }
+            - { name: dashboard-providers, mountPath: /etc/grafana/provisioning/dashboards }
+            - { name: dashboards, mountPath: /var/lib/grafana/dashboards }
+      volumes:
+        - name: datasources
+          configMap: { name: grafana-provisioning, items: [{ key: datasources.yaml, path: datasources.yaml }] }
+        - name: dashboard-providers
+          configMap: { name: grafana-provisioning, items: [{ key: dashboards.yaml, path: dashboards.yaml }] }
+        - name: dashboards
+          configMap: { name: grafana-dashboards }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: seq
+  labels: {{- include "oms-infra.labels" . | nindent 4 }}
+spec:
+  selector: {{- include "oms-infra.selector" "seq" | nindent 4 }}
+  ports:
+    - { name: http, port: 80, targetPort: 80 }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: seq
+  labels: {{- include "oms-infra.labels" . | nindent 4 }}
+spec:
+  serviceName: seq
+  replicas: 1
+  selector:
+    matchLabels: {{- include "oms-infra.selector" "seq" | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "oms-infra.selector" "seq" | nindent 8 }}
+    spec:
+      containers:
+        - name: seq
+          image: {{ $o.seq.image }}
+          env:
+            - { name: ACCEPT_EULA, value: "Y" }
+            - { name: SEQ_FIRSTRUN_NOAUTHENTICATION, value: "true" }
+            - { name: SEQ_CACHE_SYSTEMRAMTARGET, value: "0.1" }
+          ports:
+            - { containerPort: 80 }
+          readinessProbe:
+            httpGet: { path: /health, port: 80 }
+          resources:
+            requests: { cpu: 50m, memory: 256Mi }
+            limits: { memory: 1Gi }
+          volumeMounts:
+            - { name: data, mountPath: /data }
+  volumeClaimTemplates:
+    {{- include "oms-infra.volumeClaim" (list $ "data" $o.seq.storage) | nindent 4 }}
+{{- end }}

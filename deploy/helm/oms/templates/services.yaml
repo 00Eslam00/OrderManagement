@@ -1,0 +1,107 @@
+{{- /* One ServiceAccount, Service and Deployment per .NET service (ADR-0017). */ -}}
+{{- range $name, $_ := .Values.services }}
+{{- $cfg := include "oms.config" (list $ $name) | fromYaml }}
+{{- $keda := include "oms.kedaScaled" (list $ $cfg) }}
+{{- $grace := add $.Values.shutdown.preStopSeconds $.Values.shutdown.timeoutSeconds 10 }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  labels: {{- include "oms.labels" (list $ $name) | nindent 4 }}
+automountServiceAccountToken: false # no service talks to the Kubernetes API
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels: {{- include "oms.labels" (list $ $name) | nindent 4 }}
+spec:
+  selector: {{- include "oms.selector" $name | nindent 4 }}
+  ports:
+    - { name: http, port: 8080, targetPort: http }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels: {{- include "oms.labels" (list $ $name) | nindent 4 }}
+spec:
+  {{- if not (or $keda $cfg.autoscaling.enabled) }}
+  replicas: {{ $cfg.replicas }}
+  {{- end }}
+  revisionHistoryLimit: 3
+  strategy:
+    rollingUpdate: { maxUnavailable: 0, maxSurge: 1 } # never drop below the current capacity during a rollout
+  selector:
+    matchLabels: {{- include "oms.selector" $name | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "oms.labels" (list $ $name) | nindent 8 }}
+    spec:
+      serviceAccountName: {{ $name }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: {{ $grace }}
+      {{- with $.Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1654 # "app" in the chiseled .NET images
+        runAsGroup: 1654
+        seccompProfile: { type: RuntimeDefault }
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {{- include "oms.selector" $name | nindent 14 }}
+      {{- if $cfg.database }}
+      initContainers:
+        # Same image, run to completion: applies EF Core migrations (and seed data), then exits (ADR-0017).
+        # EF Core 9 takes a database lock while migrating, so pods starting together don't race.
+        - name: migrate
+          image: {{ include "oms.image" (list $ $name) }}
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          args: ["--Database:MigrateAndExit=true"]
+          env: {{- include "oms.env" (list $ $name $cfg true) | nindent 12 }}
+          securityContext: {{- include "oms.containerSecurity" $ | nindent 12 }}
+          resources: {{- toYaml $cfg.resources | nindent 12 }}
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      {{- end }}
+      containers:
+        - name: {{ $name }}
+          image: {{ include "oms.image" (list $ $name) }}
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          ports:
+            - { name: http, containerPort: 8080 }
+          env: {{- include "oms.env" (list $ $name $cfg false) | nindent 12 }}
+          # Probes (ADR-0016): liveness only asks "is the process responsive", readiness checks dependencies.
+          startupProbe:
+            httpGet: { path: /health/live, port: http }
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            httpGet: { path: /health/live, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          readinessProbe:
+            httpGet: { path: /health/ready, port: http }
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 2
+          lifecycle:
+            # Keep serving while the endpoint removal reaches every proxy, then SIGTERM starts the drain.
+            preStop:
+              sleep: { seconds: {{ $.Values.shutdown.preStopSeconds }} }
+          securityContext: {{- include "oms.containerSecurity" $ | nindent 12 }}
+          resources: {{- toYaml $cfg.resources | nindent 12 }}
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp } # diagnostics sockets and temp files; the root filesystem is read-only
+      volumes:
+        - name: tmp
+          emptyDir: { sizeLimit: 64Mi }
+{{- end }}

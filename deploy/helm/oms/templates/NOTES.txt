@@ -1,0 +1,18 @@
+The Order Management System is deploying to namespace {{ .Release.Namespace }}.
+
+Watch it come up:   kubectl -n {{ .Release.Namespace }} get pods -w
+{{- if .Values.expose.loadBalancer.enabled }}
+
+Gateway (API):      http://localhost:{{ .Values.expose.loadBalancer.gatewayPort }}/api/v1/products
+{{- if .Values.web.enabled }}
+Tracking UI:        http://localhost:{{ .Values.expose.loadBalancer.webPort }}
+{{- end }}
+{{- end }}
+{{- if .Values.expose.gatewayApi.enabled }}
+
+Gateway API:        kubectl -n {{ .Release.Namespace }} get gateway,httproute
+{{- end }}
+{{- if .Values.identity.seedAdmin.password }}
+
+Admin account:      {{ .Values.identity.seedAdmin.email }} (password from your values)
+{{- end }}

@@ -1,0 +1,7 @@
+OMS infrastructure is installed in namespace {{ .Release.Namespace }}.
+
+Reach the dev UIs with port-forwarding (deploy/k8s/port-forward.ps1 opens all of them):
+  kubectl -n {{ .Release.Namespace }} port-forward svc/grafana 3000
+  kubectl -n {{ .Release.Namespace }} port-forward svc/jaeger 16686
+  kubectl -n {{ .Release.Namespace }} port-forward svc/seq 5341:80
+  kubectl -n {{ .Release.Namespace }} port-forward svc/rabbitmq 15672

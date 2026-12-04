@@ -1,0 +1,42 @@
+# Dev-only defaults. Override passwords with --set or a values file kept out of git.
+sqlServer:
+  enabled: true
+  image: mcr.microsoft.com/mssql/server:2022-latest
+  saPassword: Dev_Passw0rd!
+  memoryLimitMb: 2048
+  storage: 4Gi
+
+rabbitmq:
+  enabled: true
+  image: rabbitmq:4.0-management-alpine
+  username: oms
+  password: oms
+  storage: 1Gi
+
+kafka:
+  enabled: true
+  image: apache/kafka:3.9.1
+  storage: 2Gi
+
+redis:
+  enabled: true
+  image: redis:7.4-alpine
+
+observability:
+  enabled: true
+  collector:
+    image: otel/opentelemetry-collector-contrib:0.165.0
+  jaeger:
+    image: jaegertracing/jaeger:2.5.0
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    retention: 3d
+    storage: 2Gi
+  grafana:
+    image: grafana/grafana:12.3.0
+  seq:
+    image: datalust/seq:2024.3
+    storage: 2Gi
+
+# Storage class for the PersistentVolumeClaims ("" = the cluster default).
+storageClassName: ""

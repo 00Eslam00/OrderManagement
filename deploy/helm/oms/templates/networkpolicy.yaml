@@ -1,0 +1,59 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- /*
+Ingress is denied by default; each pod accepts only the callers it has (ADR-0017). Egress stays open: services reach
+infrastructure that may live outside the cluster. Kubelet probes come from the node and are not affected.
+*/ -}}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: oms-default-deny-ingress
+  labels: {{- include "oms.labels" (list $ "network-policy") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/part-of: oms }
+  policyTypes: [Ingress]
+{{- $public := list "web" }}
+{{- range $name, $svc := .Values.services }}{{ if $svc.gateway }}{{ $public = append $public $name }}{{ end }}{{ end }}
+{{- range $public }}
+---
+# Entry point: reachable from anywhere (load balancer, Gateway API implementation, other namespaces).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ . }}-ingress
+  labels: {{- include "oms.labels" (list $ .) | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "oms.selector" . | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - ports: [{ port: 8080, protocol: TCP }]
+{{- end }}
+{{- range $name, $svc := .Values.services }}
+{{- if not $svc.gateway }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-ingress
+  labels: {{- include "oms.labels" (list $ $name) | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "oms.selector" $name | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - ports: [{ port: 8080, protocol: TCP }]
+      from:
+        {{- range $gw, $g := $.Values.services }}{{ if $g.gateway }}
+        - podSelector:
+            matchLabels: {{- include "oms.selector" $gw | nindent 14 }}
+        {{- end }}{{ end }}
+        {{- if eq $name "identity" }}
+        # Every service fetches Identity's signing keys (OIDC discovery + JWKS) to validate tokens.
+        - podSelector:
+            matchLabels: { app.kubernetes.io/part-of: oms }
+        {{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

@@ -1,0 +1,17 @@
+{{- if .Values.podDisruptionBudget.enabled }}
+{{- /* Node drains and cluster upgrades evict at most one pod of each service at a time. */ -}}
+{{- $names := keys .Values.services | sortAlpha }}
+{{- if .Values.web.enabled }}{{ $names = append $names "web" }}{{ end }}
+{{- range $names }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ . }}
+  labels: {{- include "oms.labels" (list $ .) | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {{- include "oms.selector" . | nindent 6 }}
+{{- end }}
+{{- end }}

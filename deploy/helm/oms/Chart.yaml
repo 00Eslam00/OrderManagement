@@ -1,0 +1,9 @@
+apiVersion: v2
+name: oms
+description: >-
+  The Order Management System: seven .NET services, the YARP gateway and the tracking UI. Needs SQL Server,
+  RabbitMQ, Kafka and Redis (the oms-infra chart in development, managed services in production).
+type: application
+version: 0.1.0
+appVersion: "1.0.0"
+kubeVersion: ">=1.30.0-0" # preStop "sleep" handlers: the chiseled images have no shell to run `sleep`

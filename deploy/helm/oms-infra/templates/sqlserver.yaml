@@ -1,0 +1,52 @@
+{{- if .Values.sqlServer.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: sqlserver
+  labels: {{- include "oms-infra.labels" . | nindent 4 }}
+spec:
+  selector: {{- include "oms-infra.selector" "sqlserver" | nindent 4 }}
+  ports:
+    - { name: tds, port: 1433, targetPort: tds }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: sqlserver
+  labels: {{- include "oms-infra.labels" . | nindent 4 }}
+spec:
+  serviceName: sqlserver
+  replicas: 1
+  selector:
+    matchLabels: {{- include "oms-infra.selector" "sqlserver" | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "oms-infra.selector" "sqlserver" | nindent 8 }}
+    spec:
+      securityContext:
+        runAsUser: 10001 # the image's mssql user
+        runAsGroup: 0
+        fsGroup: 10001
+      containers:
+        - name: sqlserver
+          image: {{ .Values.sqlServer.image }}
+          env:
+            - { name: ACCEPT_EULA, value: "Y" }
+            - { name: MSSQL_PID, value: Developer }
+            - { name: MSSQL_MEMORY_LIMIT_MB, value: {{ .Values.sqlServer.memoryLimitMb | quote }} }
+            - name: MSSQL_SA_PASSWORD
+              valueFrom: { secretKeyRef: { name: oms-infra-sqlserver, key: password } }
+          ports:
+            - { name: tds, containerPort: 1433 }
+          readinessProbe:
+            tcpSocket: { port: tds }
+            initialDelaySeconds: 10
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 250m, memory: 1536Mi }
+            limits: { memory: {{ add .Values.sqlServer.memoryLimitMb 512 }}Mi }
+          volumeMounts:
+            - { name: data, mountPath: /var/opt/mssql }
+  volumeClaimTemplates:
+    {{- include "oms-infra.volumeClaim" (list $ "data" .Values.sqlServer.storage) | nindent 4 }}
+{{- end }}
