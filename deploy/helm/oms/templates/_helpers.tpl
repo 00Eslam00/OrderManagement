@@ -113,9 +113,9 @@ The last argument adds migration-only settings (the seed admin password never re
   value: {{ $cidr | quote }}
 {{- end }}
 - name: Gateway__RateLimits__PerUser__PermitLimit
-  value: {{ $root.Values.gateway.rateLimits.perUser | quote }}
+  value: {{ $root.Values.gateway.rateLimits.perUser | int64 | quote }}
 - name: Gateway__RateLimits__Auth__PermitLimit
-  value: {{ $root.Values.gateway.rateLimits.auth | quote }}
+  value: {{ $root.Values.gateway.rateLimits.auth | int64 | quote }}
 {{- end }}
 {{- range $key, $value := $cfg.extraEnv }}
 - name: {{ $key }}

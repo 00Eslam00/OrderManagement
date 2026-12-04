@@ -160,6 +160,17 @@ public sealed class AppChartTests
     }
 
     [Fact]
+    public void The_load_test_values_lift_the_gateway_rate_limits_as_whole_numbers()
+    {
+        // Helm renders big YAML numbers as floats ("1e+06"), which the gateway can't bind to an int: found by k6.
+        var rendered = Helm.Template("oms", ["values-local.yaml", "values-loadtest.yaml"]);
+        var env = Env(AppContainer(rendered.Single("Deployment", "gateway")));
+
+        env["Gateway__RateLimits__PerUser__PermitLimit"].ShouldBe("1000000");
+        env["Gateway__RateLimits__Auth__PermitLimit"].ShouldBe("100000");
+    }
+
+    [Fact]
     public void Without_keda_cpu_bound_services_get_an_hpa_and_the_hpa_owns_their_replica_count()
     {
         var rendered = Render();

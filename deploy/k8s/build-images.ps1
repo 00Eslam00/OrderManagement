@@ -10,7 +10,8 @@ param(
     [string] $Registry = "",
     [switch] $Push
 )
-$ErrorActionPreference = "Stop"
+# Not "Stop": Windows PowerShell turns docker/helm progress on stderr into errors. Exit codes are checked instead.
+$ErrorActionPreference = "Continue"
 $root = Resolve-Path "$PSScriptRoot/../.."
 $prefix = if ($Registry) { "$Registry/oms" } else { "oms" }
 $revision = (git -C $root rev-parse --short HEAD 2>$null)
@@ -24,6 +25,7 @@ $services = [ordered]@{
     shipping  = "src/Services/Shipping/Shipping.Api"
     tracking  = "src/Services/Tracking/Tracking.Api"
     gateway   = "src/Gateway/Gateway.Api"
+    ops       = "src/Tools/Oms.Ops"
 }
 
 foreach ($name in $services.Keys) {
