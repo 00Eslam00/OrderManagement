@@ -5,13 +5,15 @@ order workflows, Kafka streams events, and SignalR provides live tracking. Every
 test-first.
 
 - Plan and phases: [docs/PLAN.md](docs/PLAN.md)
+- Architecture (C4 diagrams, order workflow): [docs/architecture.md](docs/architecture.md)
 - Architecture decisions: [docs/adr](docs/adr)
+- Operating it (alerts, deploy, rollback, replay): [docs/runbook.md](docs/runbook.md)
 
 ## Prerequisites
 
 - .NET SDK 9.0.3xx (pinned in `global.json`)
 - Docker Desktop (local infrastructure and Testcontainers-based integration tests). For Kubernetes: its built-in
-  cluster in **kubeadm** mode, and [Helm](https://helm.sh) 3.14+ (the chart tests skip without it)
+  cluster in **kubeadm** mode, and [Helm](https://helm.sh) 4 (the chart tests skip without it)
 
 ## Run the tests
 
@@ -46,14 +48,17 @@ src/BuildingBlocks/   shared kernel: Domain, Application (CQRS), Persistence (EF
 src/Contracts/        versioned integration messages shared by the services
 src/Services/         Ordering, Inventory (Clean Architecture); Catalog, Payment, Shipping, Identity, Tracking (single project)
 src/Gateway/          YARP gateway: the single entry point
+src/Tools/Oms.Ops/    operator CLI: list and replay dead letters (image oms/ops)
 requests/             walkthrough.http: the whole flow through the gateway
 web/tracking-ui/      React app: follow an order live on a map
-tests/                unit, integration, architecture and end-to-end tests
+tests/                unit, integration, architecture and end-to-end tests; SystemTests (deployed system + chaos)
+tests/load/           k6 smoke and load tests
 deploy/docker/        container images: one Dockerfile for every .NET service, one for the UI (nginx)
 deploy/docker-compose/ infra compose, and the whole system in compose
 deploy/helm/          charts: oms-infra (dev infrastructure + observability configs), oms (the application)
-deploy/k8s/           build-images, deploy and port-forward scripts
-docs/                 plan and ADRs
+deploy/k8s/           build-images, deploy, port-forward and replay scripts
+.github/workflows/    ci.yml (pull requests), delivery.yml (publish, verify in kind, staging)
+docs/                 plan, architecture, runbook and ADRs
 ```
 
 ## Building blocks (Phase 0)
@@ -296,6 +301,60 @@ kubectl delete ns oms
 ```
 
 The Identity signing-key Secret is kept on uninstall; deleting the namespace removes it.
+
+## Hardening (Phase 9)
+
+How the deployed system is verified and operated ([ADR-0018](docs/adr/0018-hardening-verification-and-operations.md)).
+
+**System tests and chaos experiments** run against a deployed cluster: the journeys and access rules through the
+gateway, then five experiments that break the system (killed pods, broker outages, Identity down) and check that no
+order is lost, stuck or duplicated. Without the environment variables they skip.
+
+```powershell
+$env:OMS_SYSTEM_URL = "http://localhost:5100"; $env:OMS_K8S_NAMESPACE = "oms"; dotnet test tests/SystemTests
+```
+
+**Load tests** (k6, in Docker). The smoke test works with the normal rate limits. The load test needs them lifted
+first:
+
+```powershell
+docker run --rm -v ${PWD}/tests/load:/scripts -e BASE_URL=http://host.docker.internal:5100 grafana/k6:1.4.2 run /scripts/smoke.js
+```
+
+```powershell
+./deploy/k8s/deploy.ps1 -SkipInfra -Values deploy/helm/oms/values-loadtest.yaml
+```
+
+```powershell
+docker run --rm -v ${PWD}/tests/load:/scripts -e BASE_URL=http://host.docker.internal:5100 grafana/k6:1.4.2 run /scripts/load.js
+```
+
+Run `./deploy/k8s/deploy.ps1 -SkipInfra` afterwards to restore the limits.
+
+**Dead letters:** list them and replay them once the cause is fixed. The tool runs in the cluster:
+
+```powershell
+./deploy/k8s/replay.ps1 dlq list payment
+```
+
+```powershell
+./deploy/k8s/replay.ps1 dlq replay payment
+```
+
+```powershell
+./deploy/k8s/replay.ps1 dlt replay order-events
+```
+
+**Alerts:** Prometheus rules for errors, latency, dead letters, outbox failures and silent services, each linked to
+its section in [the runbook](docs/runbook.md). Locally, see http://localhost:9090/alerts after `port-forward.ps1`.
+
+**Delivery** (`.github/workflows/delivery.yml`, on main and `v*` tags):
+
+1. Publish every image to GHCR with an SBOM, provenance and a signed attestation; fail on fixable critical
+   vulnerabilities (Trivy).
+2. Deploy those images to a kind cluster and run the system tests, the chaos experiments and the k6 smoke test.
+3. Promote to the `staging` environment when `vars.STAGING_ENABLED` is set (secret `STAGING_KUBECONFIG`, variable
+   `STAGING_URL`).
 
 ## Running the services
 

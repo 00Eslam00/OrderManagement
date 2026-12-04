@@ -65,6 +65,6 @@ Application, ADRs for significant decisions, README updated.
 | 6 ✅ | SignalR tracking | Tracking hub, per-order groups, Redis backplane, reconnect snapshots, React UI |
 | 7 ✅ | Observability & resilience | Traces across HTTP/RabbitMQ/Kafka, dashboards, health probes, Polly, graceful shutdown |
 | 8 ✅ | Docker & Kubernetes | Hardened images, Helm charts, Docker Desktop cluster, migrations in init containers, HPA/KEDA, Gateway API |
-| 9 | Hardening | E2E suite, k6 load tests, chaos tests, full CI/CD, C4 docs and runbook |
+| 9 ✅ | Hardening | System tests on the deployed cluster, chaos experiments, k6 load tests, DLQ/DLT replay tool, alerts + runbook, delivery pipeline (GHCR, SBOM, provenance, Trivy, kind, staging), C4 docs |
 
 The Analytics consumer was dropped from scope.
