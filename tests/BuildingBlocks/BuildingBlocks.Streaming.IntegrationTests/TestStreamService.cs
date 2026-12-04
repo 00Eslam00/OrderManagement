@@ -18,6 +18,10 @@ public sealed record FlakyTracked(Guid OrderId, int FailTimes);
 [Message("tests.poison-tracked", MessageKind.Event, Topic = "test-poison")]
 public sealed record PoisonTracked(Guid OrderId, bool Poison);
 
+/// <summary>Fails until its order is released, like an event waiting for a bug fix (see <see cref="ReplayTests"/>).</summary>
+[Message("tests.replay-tracked", MessageKind.Event, Topic = "test-replay")]
+public sealed record ReplayTracked(Guid OrderId);
+
 /// <summary>Blocks in the consumer group the test chooses (see <see cref="SlowStreamHandler"/>).</summary>
 [Message("tests.slow-tracked", MessageKind.Event, Topic = "test-slow")]
 public sealed record SlowTracked(Guid OrderId);
@@ -56,7 +60,8 @@ public sealed class CounterProjection(StreamDbContext db) : IIntegrationMessageH
     }
 }
 
-public sealed class FlakyHandler(StreamDbContext db) : IIntegrationMessageHandler<FlakyTracked>, IIntegrationMessageHandler<PoisonTracked>
+public sealed class FlakyHandler(StreamDbContext db)
+    : IIntegrationMessageHandler<FlakyTracked>, IIntegrationMessageHandler<PoisonTracked>, IIntegrationMessageHandler<ReplayTracked>
 {
     public static readonly ConcurrentDictionary<Guid, int> Attempts = new();
 
@@ -71,6 +76,17 @@ public sealed class FlakyHandler(StreamDbContext db) : IIntegrationMessageHandle
         return attempt <= message.FailTimes && !Released.ContainsKey(message.OrderId)
             ? throw new InvalidOperationException($"Simulated failure {attempt}")
             : Task.CompletedTask;
+    }
+
+    public Task Handle(ReplayTracked message, MessageContext context, CancellationToken cancellationToken)
+    {
+        if (!Released.ContainsKey(message.OrderId))
+        {
+            throw new InvalidOperationException("Not fixed yet");
+        }
+
+        db.Observations.Add(new Observation { OrderId = message.OrderId, Sequence = 1, Source = "replay" });
+        return Task.CompletedTask;
     }
 
     public Task Handle(PoisonTracked message, MessageContext context, CancellationToken cancellationToken)

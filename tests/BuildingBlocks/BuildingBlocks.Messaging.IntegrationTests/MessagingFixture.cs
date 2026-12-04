@@ -42,6 +42,8 @@ public sealed class MessagingFixture : IAsyncLifetime
 
     public IServiceProvider Services => _host.Services;
 
+    public string RabbitMqConnectionString => _rabbit.GetConnectionString();
+
     public ConcurrentQueue<Observed> PublishedEvents { get; } = new();
 
     public ConcurrentQueue<Observed> DeadLetters { get; } = new();
@@ -102,9 +104,9 @@ public sealed class MessagingFixture : IAsyncLifetime
     /// <summary>Publishes raw bytes straight to the service queue, bypassing the outbox (simulates redelivery or bad producers).</summary>
     public Task PublishRawToServiceQueue(string type, Guid messageId, string json) => PublishRawToQueue(ServiceName, type, messageId, json);
 
-    public async Task PublishRawToQueue(string queue, string type, Guid messageId, string json)
+    public async Task PublishRawToQueue(string queue, string type, Guid messageId, string json, IDictionary<string, object?>? headers = null)
     {
-        var props = new BasicProperties { Type = type, MessageId = messageId.ToString(), ContentType = "application/json", Persistent = true };
+        var props = new BasicProperties { Type = type, MessageId = messageId.ToString(), ContentType = "application/json", Persistent = true, Headers = headers };
         await _observer.BasicPublishAsync(string.Empty, queue, mandatory: true, props, Encoding.UTF8.GetBytes(json));
     }
 
@@ -120,6 +122,8 @@ public sealed class MessagingFixture : IAsyncLifetime
 
         return taken;
     }
+
+    public async Task<uint> MessageCount(string queue) => (await _observer.QueueDeclarePassiveAsync(queue)).MessageCount;
 
     public async Task<int> CountWidgets(Guid orderId)
     {
@@ -139,6 +143,23 @@ public sealed class MessagingFixture : IAsyncLifetime
             }
 
             await Task.Delay(50);
+        }
+
+        throw new TimeoutException($"Timed out waiting until {because}.");
+    }
+
+    public static async Task<T> Eventually<T>(Func<Task<T?>> probe, string because, int timeoutMs = 15_000)
+        where T : class
+    {
+        var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+        while (DateTime.UtcNow < deadline)
+        {
+            if (await probe() is { } found)
+            {
+                return found;
+            }
+
+            await Task.Delay(100);
         }
 
         throw new TimeoutException($"Timed out waiting until {because}.");

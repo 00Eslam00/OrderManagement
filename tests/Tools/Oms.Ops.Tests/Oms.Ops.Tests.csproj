@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\src\Tools\Oms.Ops\Oms.Ops.csproj" />
+  </ItemGroup>
+</Project>
