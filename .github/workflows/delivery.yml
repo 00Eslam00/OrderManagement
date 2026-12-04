@@ -1,0 +1,250 @@
+name: delivery
+
+# Main and version tags (ADR-0018):
+#   publish  build every image once, push to GHCR with SBOM + provenance, attest, scan;
+#   verify   deploy exactly those images to a throwaway kind cluster, run the system tests, the chaos experiments
+#            and the k6 smoke test;
+#   staging  promote the same images (by tag = commit) to the "staging" environment, behind its protection rules.
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+concurrency:
+  group: delivery-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  publish:
+    name: publish ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write # signs the provenance attestation
+      attestations: write
+      security-events: write # uploads the scan to code scanning
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { name: identity, project: src/Services/Identity/Identity.Api }
+          - { name: catalog, project: src/Services/Catalog/Catalog.Api }
+          - { name: inventory, project: src/Services/Inventory/Inventory.Api }
+          - { name: ordering, project: src/Services/Ordering/Ordering.Api }
+          - { name: payment, project: src/Services/Payment/Payment.Api }
+          - { name: shipping, project: src/Services/Shipping/Shipping.Api }
+          - { name: tracking, project: src/Services/Tracking/Tracking.Api }
+          - { name: gateway, project: src/Gateway/Gateway.Api }
+          - { name: ops, project: src/Tools/Oms.Ops }
+          - { name: web, project: "", dockerfile: deploy/docker/web.Dockerfile }
+    steps:
+      - uses: actions/checkout@v4
+
+      # {registry}/{owner}/oms/{name}: the chart's image.registry / image.repository layout. Tags are immutable: the
+      # commit, plus the version for v* tags.
+      - id: meta
+        run: |
+          image="$REGISTRY/${GITHUB_REPOSITORY_OWNER,,}/oms/${{ matrix.name }}"
+          version="$GITHUB_SHA"
+          tags="$image:$GITHUB_SHA"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then version="${GITHUB_REF_NAME#v}"; tags="$tags"$'\n'"$image:$version"; fi
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          { echo "tags<<EOF"; echo "$tags"; echo "EOF"; } >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.dockerfile || 'deploy/docker/service.Dockerfile' }}
+          build-args: |
+            PROJECT=${{ matrix.project }}
+            VERSION=${{ steps.meta.outputs.version }}
+            REVISION=${{ github.sha }}
+          tags: ${{ steps.meta.outputs.tags }}
+          push: true
+          # SPDX SBOM and SLSA provenance, stored next to the image in the registry.
+          sbom: true
+          provenance: mode=max
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+
+      # A signed, verifiable statement of where the image came from: gh attestation verify oci://<image> -R <repo>
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-name: ${{ steps.meta.outputs.image }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+
+      - name: Scan (report)
+        uses: aquasecurity/trivy-action@0.28.0
+        env:
+          TRIVY_USERNAME: ${{ github.actor }}
+          TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          image-ref: ${{ steps.meta.outputs.image }}@${{ steps.build.outputs.digest }}
+          format: sarif
+          output: trivy.sarif
+          severity: CRITICAL,HIGH,MEDIUM
+      - uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: trivy.sarif
+          category: image-${{ matrix.name }}
+
+      # The gate: no critical vulnerability that has a fix. Chiseled images keep this list short.
+      - name: Scan (gate)
+        uses: aquasecurity/trivy-action@0.28.0
+        env:
+          TRIVY_USERNAME: ${{ github.actor }}
+          TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          image-ref: ${{ steps.meta.outputs.image }}@${{ steps.build.outputs.digest }}
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+
+  verify:
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: read
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - uses: azure/setup-helm@v4
+        with:
+          version: v4.3.2
+      - uses: helm/kind-action@v1
+        with:
+          cluster_name: oms
+
+      - id: meta
+        run: echo "repository=${GITHUB_REPOSITORY_OWNER,,}/oms" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # The packages are private by default: pull once with the job's token and load them into the node, instead of
+      # giving the throwaway cluster a pull secret.
+      - name: Load the published images into kind
+        run: |
+          for name in identity catalog inventory ordering payment shipping tracking gateway web; do
+            image="$REGISTRY/${{ steps.meta.outputs.repository }}/$name:$GITHUB_SHA"
+            docker pull -q "$image"
+            kind load docker-image "$image" --name oms
+          done
+
+      - name: Deploy
+        run: |
+          helm upgrade --install oms-infra deploy/helm/oms-infra -n oms --create-namespace --wait --timeout 15m
+          helm upgrade --install oms deploy/helm/oms -n oms -f deploy/helm/oms/values-ci.yaml \
+            --set image.registry=$REGISTRY --set image.repository=${{ steps.meta.outputs.repository }} \
+            --set image.tag=$GITHUB_SHA --wait --timeout 15m
+
+      # kind has no load balancer. The forward restarts if its pod goes away; no chaos experiment targets the gateway.
+      - name: Expose the gateway on localhost:5100
+        run: |
+          nohup bash -c 'while true; do kubectl -n oms port-forward svc/gateway 5100:8080; sleep 1; done' > port-forward.log 2>&1 &
+          for i in $(seq 1 60); do curl -sf http://localhost:5100/health/ready > /dev/null && exit 0; sleep 2; done
+          echo "The gateway never became reachable" >&2; exit 1
+
+      - name: System tests (journeys, access, then chaos)
+        env:
+          OMS_SYSTEM_URL: http://localhost:5100
+          OMS_K8S_NAMESPACE: oms
+        run: dotnet test tests/SystemTests -c Release --logger "trx;LogFileName=system-tests.trx" --results-directory TestResults
+
+      - name: k6 smoke
+        run: >
+          docker run --rm --network host -v "$PWD/tests/load:/scripts:ro" -e BASE_URL=http://localhost:5100
+          grafana/k6:1.4.2 run --quiet /scripts/smoke.js
+
+      - name: Collect diagnostics
+        if: failure()
+        run: |
+          mkdir -p diagnostics
+          kubectl -n oms get pods -o wide > diagnostics/pods.txt
+          kubectl -n oms get events --sort-by=.lastTimestamp > diagnostics/events.txt
+          for pod in $(kubectl -n oms get pods -o name); do
+            kubectl -n oms logs "$pod" --all-containers --prefix > "diagnostics/$(basename "$pod").log" 2>&1 || true
+          done
+          cp port-forward.log diagnostics/ || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: verify-results
+          path: |
+            TestResults
+            diagnostics
+
+  # Opt-in: set the repository variable STAGING_ENABLED=true, the environment secret STAGING_KUBECONFIG (base64)
+  # and the variable STAGING_URL. Give the "staging" environment required reviewers to gate it.
+  staging:
+    needs: verify
+    if: vars.STAGING_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: staging
+      url: ${{ vars.STAGING_URL }}
+    concurrency: staging
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+        with:
+          version: v4.3.2
+      - id: meta
+        run: echo "repository=${GITHUB_REPOSITORY_OWNER,,}/oms" >> "$GITHUB_OUTPUT"
+
+      - name: Configure cluster access
+        env:
+          KUBECONFIG_B64: ${{ secrets.STAGING_KUBECONFIG }}
+        run: |
+          mkdir -p ~/.kube
+          echo "$KUBECONFIG_B64" | base64 -d > ~/.kube/config
+          chmod 600 ~/.kube/config
+
+      - name: Deploy
+        run: |
+          helm upgrade --install oms deploy/helm/oms -n oms -f deploy/helm/oms/values-staging.yaml \
+            --set image.registry=$REGISTRY --set image.repository=${{ steps.meta.outputs.repository }} \
+            --set image.tag=$GITHUB_SHA --wait --timeout 15m
+
+      - name: Smoke check
+        env:
+          STAGING_URL: ${{ vars.STAGING_URL }}
+        run: |
+          # Through the edge, as a customer: anonymous catalog browsing crosses the gateway, Catalog and its database.
+          curl -sf --retry 10 --retry-delay 5 --retry-all-errors "$STAGING_URL/api/v1/products?pageSize=1" > /dev/null
+
+      - name: Roll back a failed release
+        if: failure()
+        run: helm -n oms rollback oms --wait --timeout 10m
