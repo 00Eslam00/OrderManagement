@@ -83,15 +83,18 @@ jobs:
           cache-from: type=gha,scope=${{ matrix.name }}
           cache-to: type=gha,mode=max,scope=${{ matrix.name }}
 
-      # A signed, verifiable statement of where the image came from: gh attestation verify oci://<image> -R <repo>
+      # A signed, verifiable statement of where the image came from: gh attestation verify oci://<image> -R <repo>.
+      # GitHub signs these for public repositories (private ones need Enterprise Cloud); BuildKit's provenance above
+      # is attached either way.
       - uses: actions/attest-build-provenance@v2
+        if: ${{ !github.event.repository.private }}
         with:
           subject-name: ${{ steps.meta.outputs.image }}
           subject-digest: ${{ steps.build.outputs.digest }}
           push-to-registry: true
 
       - name: Scan (report)
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0 (pinned: its tags were re-pointed in 2026)
         env:
           TRIVY_USERNAME: ${{ github.actor }}
           TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
@@ -100,15 +103,21 @@ jobs:
           format: sarif
           output: trivy.sarif
           severity: CRITICAL,HIGH,MEDIUM
+      # Code scanning needs GitHub Advanced Security on private repositories; there the report is kept as an artifact.
       - uses: github/codeql-action/upload-sarif@v3
-        if: always()
+        if: ${{ always() && !github.event.repository.private }}
         with:
           sarif_file: trivy.sarif
           category: image-${{ matrix.name }}
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && github.event.repository.private }}
+        with:
+          name: trivy-${{ matrix.name }}
+          path: trivy.sarif
 
       # The gate: no critical vulnerability that has a fix. Chiseled images keep this list short.
       - name: Scan (gate)
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0 (pinned: its tags were re-pointed in 2026)
         env:
           TRIVY_USERNAME: ${{ github.actor }}
           TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
