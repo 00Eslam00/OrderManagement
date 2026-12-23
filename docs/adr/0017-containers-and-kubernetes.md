@@ -1,6 +1,7 @@
 # ADR-0017: Container images and Kubernetes deployment
 
-- Status: Accepted
+- Status: Accepted; the Kubernetes parts (charts, local cluster, scaling, network policies) are superseded by
+  ADR-0019. The images and the migration modes still apply.
 - Date: 2026-12-04
 
 ## Context

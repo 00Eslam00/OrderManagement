@@ -1,6 +1,7 @@
 # ADR-0018: Hardening: system tests, chaos, load, delivery and operations
 
-- Status: Accepted
+- Status: Accepted, amended by ADR-0019: the chaos experiments, the replay tool and the delivery workflow's
+  verification now run on docker compose, and the Helm-based staging job is gone.
 - Date: 2026-12-04
 
 ## Context

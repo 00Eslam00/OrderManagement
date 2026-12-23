@@ -1,6 +1,6 @@
 # Distributed Order Management System — Project Plan
 
-Microservices with ASP.NET Core, Docker and Kubernetes. RabbitMQ carries reliable workflows,
+Microservices with ASP.NET Core and Docker. RabbitMQ carries reliable workflows,
 Kafka carries real-time event streams, SignalR pushes live tracking. Services use Clean
 Architecture and CQRS. Everything is built test-first (see [TDD approach](#tdd-approach)).
 
@@ -21,7 +21,7 @@ Decisions are recorded as ADRs in [`docs/adr`](adr).
 | Live tracking | SignalR + Redis backplane, React UI |
 | Observability | OpenTelemetry → Collector → Jaeger (traces), Prometheus/Grafana (metrics), Seq (logs) ([ADR-0015](adr/0015-observability-with-opentelemetry.md)) |
 | Containers | Docker images for SQL Server, Redis, RabbitMQ, Kafka (local: Docker Desktop) |
-| Orchestration | Kubernetes (Docker Desktop locally), Helm, KEDA, Gateway API |
+| Orchestration | Docker Compose (Kubernetes was added in Phase 8 and removed later, ADR-0019) |
 | CI/CD | GitHub Actions |
 | Tests | xUnit, Shouldly, NSubstitute, Bogus, Testcontainers, WebApplicationFactory, NetArchTest, Verify, k6 |
 
@@ -64,7 +64,7 @@ Application, ADRs for significant decisions, README updated.
 | 5 ✅ | Identity & Gateway | Custom Identity service (JWT + refresh tokens), YARP, policies, rate limiting |
 | 6 ✅ | SignalR tracking | Tracking hub, per-order groups, Redis backplane, reconnect snapshots, React UI |
 | 7 ✅ | Observability & resilience | Traces across HTTP/RabbitMQ/Kafka, dashboards, health probes, Polly, graceful shutdown |
-| 8 ✅ | Docker & Kubernetes | Hardened images, Helm charts, Docker Desktop cluster, migrations in init containers, HPA/KEDA, Gateway API |
-| 9 ✅ | Hardening | System tests on the deployed cluster, chaos experiments, k6 load tests, DLQ/DLT replay tool, alerts + runbook, delivery pipeline (GHCR, SBOM, provenance, Trivy, kind, staging), C4 docs |
+| 8 ✅ | Docker & Kubernetes | Hardened images, whole system in compose; Helm charts and a local cluster (removed later, ADR-0019) |
+| 9 ✅ | Hardening | System tests on the deployed cluster, chaos experiments, k6 load tests, DLQ/DLT replay tool, alerts + runbook, delivery pipeline (GHCR, SBOM, provenance, Trivy, system tests on the published images), C4 docs |
 
 The Analytics consumer was dropped from scope.

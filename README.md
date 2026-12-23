@@ -12,8 +12,7 @@ test-first.
 ## Prerequisites
 
 - .NET SDK 9.0.3xx (pinned in `global.json`)
-- Docker Desktop (local infrastructure and Testcontainers-based integration tests). For Kubernetes: its built-in
-  cluster in **kubeadm** mode, and [Helm](https://helm.sh) 4 (the chart tests skip without it)
+- Docker Desktop (the whole system in compose, and Testcontainers-based integration tests)
 
 ## Run the tests
 
@@ -54,10 +53,9 @@ web/tracking-ui/      React app: follow an order live on a map
 tests/                unit, integration, architecture and end-to-end tests; SystemTests (deployed system + chaos)
 tests/load/           k6 smoke and load tests
 deploy/docker/        container images: one Dockerfile for every .NET service, one for the UI (nginx)
-deploy/docker-compose/ infra compose, and the whole system in compose
-deploy/helm/          charts: oms-infra (dev infrastructure + observability configs), oms (the application)
-deploy/k8s/           build-images, deploy, port-forward and replay scripts
-.github/workflows/    ci.yml (pull requests), delivery.yml (publish, verify in kind, staging)
+deploy/docker-compose/ infra compose, and the whole system in compose (plus the ops tool, profile "tools")
+deploy/observability/ OpenTelemetry Collector, Prometheus (+ alert rules) and Grafana configs, mounted by compose
+.github/workflows/    ci.yml (pull requests), delivery.yml (publish, then verify the published images in compose)
 docs/                 plan, architecture, runbook and ADRs
 ```
 
@@ -248,70 +246,46 @@ Resilience and shutdown ([ADR-0016](docs/adr/0016-health-resilience-and-graceful
 - **Graceful shutdown:** on stop, consumers take no new messages, let in-flight ones finish and ack or commit
   (within `Shutdown:Timeout`, 30 s), and requeue only what can't finish in time.
 
-## Docker and Kubernetes (Phase 8)
+## Docker (Phase 8)
 
-The same images run in compose and Kubernetes ([ADR-0017](docs/adr/0017-containers-and-kubernetes.md)).
+The whole system runs from container images with docker compose ([ADR-0017](docs/adr/0017-containers-and-kubernetes.md);
+Kubernetes was removed later, [ADR-0019](docs/adr/0019-remove-kubernetes.md)).
 
 - **Images:**
   - .NET services use chiseled Ubuntu: no shell, non-root, read-only binaries, about 175 MB.
   - The UI runs on unprivileged nginx. It proxies `/api` and `/hubs` to the gateway and sends security headers.
-- **Migrations** run in each pod's init container, from the same image with `--Database:MigrateAndExit=true`. The
-  API starts only against an up-to-date schema.
-- **Charts:** `oms-infra` holds the dev infrastructure and the observability stack; `oms` holds the eight services
-  and the UI.
-  - **Hardening:** pods run as non-root with a read-only root filesystem, no capabilities and no service-account
-    token. Credentials come from Secrets.
-  - **Probes and shutdown:** liveness and readiness probes, `preStop` sleep, and a grace period that covers the
-    drain.
-  - **Scaling:** HPAs for the gateway, catalog and ordering. With KEDA, the message-driven services scale on queue
-    length or consumer lag instead.
-  - **Availability and network:** PDBs, and network policies (only the gateway reaches the services).
-  - **Exposure:** LoadBalancer Services or Gateway API.
+- **Migrations** run on startup in compose (`Database:ApplyMigrationsOnStartup`). A release can run them as a
+  one-off step instead, from the same image with `--Database:MigrateAndExit=true`.
+- **Probes and shutdown:** `/health/live` and `/health/ready` on every service; the gateway's active health checks
+  take unready instances out of rotation, and a stop drains in-flight messages.
 
-**Whole system in compose** (stop the IDE-run services first; same ports):
+Stop the IDE-run services first (same ports), then:
 
 ```powershell
 docker compose -f deploy/docker-compose/docker-compose.yml up -d --build
 ```
 
-**Kubernetes (Docker Desktop, kubeadm mode)**, with the compose stack stopped:
-
-```powershell
-./deploy/k8s/build-images.ps1
-```
-
-```powershell
-./deploy/k8s/deploy.ps1
-```
-
-Both paths give the same addresses:
-
 - UI: http://localhost:5173
 - API: http://localhost:5100
-- `./deploy/k8s/port-forward.ps1` opens Grafana, Jaeger, Seq, Prometheus and RabbitMQ on their usual ports.
+- Grafana, Jaeger, Seq, Prometheus, RabbitMQ and Kafka UI on the ports in [Start local infrastructure](#start-local-infrastructure).
 
-Remove the deployment with:
-
-```powershell
-helm uninstall oms oms-infra -n oms
-```
+Stop it, keeping the data (add `-v` to wipe the databases, queues and logs):
 
 ```powershell
-kubectl delete ns oms
+docker compose -f deploy/docker-compose/docker-compose.yml down
 ```
-
-The Identity signing-key Secret is kept on uninstall; deleting the namespace removes it.
 
 ## Hardening (Phase 9)
 
 How the deployed system is verified and operated ([ADR-0018](docs/adr/0018-hardening-verification-and-operations.md)).
 
-**System tests and chaos experiments** run against a deployed cluster: the journeys and access rules through the
-gateway, then five experiments that break the system (killed pods, broker outages, Identity down) and check that no
-order is lost, stuck or duplicated. Without the environment variables they skip.
+**System tests and chaos experiments** run against the compose stack: the journeys and access rules through the
+gateway, then five experiments that break the system with `docker compose kill/stop` (crashed services, broker
+outages, Identity down) and check that no order is lost, stuck or duplicated. Without the environment variables they
+skip.
 
 ```powershell
-$env:OMS_SYSTEM_URL = "http://localhost:5100"; $env:OMS_K8S_NAMESPACE = "oms"; dotnet test tests/SystemTests
+$env:OMS_SYSTEM_URL = "http://localhost:5100"; $env:OMS_COMPOSE_FILE = "$PWD/deploy/docker-compose/docker-compose.yml"; dotnet test tests/SystemTests
 ```
 
 **Load tests** (k6, in Docker). The smoke test works with the normal rate limits. The load test needs them lifted
@@ -322,39 +296,43 @@ docker run --rm -v ${PWD}/tests/load:/scripts -e BASE_URL=http://host.docker.int
 ```
 
 ```powershell
-./deploy/k8s/deploy.ps1 -SkipInfra -Values deploy/helm/oms/values-loadtest.yaml
+$env:GATEWAY_PER_USER_LIMIT = 1000000; $env:GATEWAY_AUTH_LIMIT = 100000; docker compose -f deploy/docker-compose/docker-compose.yml up -d gateway
 ```
 
 ```powershell
 docker run --rm -v ${PWD}/tests/load:/scripts -e BASE_URL=http://host.docker.internal:5100 grafana/k6:1.4.2 run /scripts/load.js
 ```
 
-Run `./deploy/k8s/deploy.ps1 -SkipInfra` afterwards to restore the limits.
-
-**Dead letters:** list them and replay them once the cause is fixed. The tool runs in the cluster:
+Restore the limits afterwards:
 
 ```powershell
-./deploy/k8s/replay.ps1 dlq list payment
+Remove-Item Env:GATEWAY_PER_USER_LIMIT, Env:GATEWAY_AUTH_LIMIT; docker compose -f deploy/docker-compose/docker-compose.yml up -d gateway
+```
+
+**Dead letters:** list them and replay them once the cause is fixed. The `ops` tool runs as a one-off container on
+the compose network (profile `tools`, so `up` never starts it; the first `run` builds it):
+
+```powershell
+docker compose -f deploy/docker-compose/docker-compose.yml run --rm ops dlq list payment
 ```
 
 ```powershell
-./deploy/k8s/replay.ps1 dlq replay payment
+docker compose -f deploy/docker-compose/docker-compose.yml run --rm ops dlq replay payment
 ```
 
 ```powershell
-./deploy/k8s/replay.ps1 dlt replay order-events
+docker compose -f deploy/docker-compose/docker-compose.yml run --rm ops dlt replay order-events
 ```
 
 **Alerts:** Prometheus rules for errors, latency, dead letters, outbox failures and silent services, each linked to
-its section in [the runbook](docs/runbook.md). Locally, see http://localhost:9090/alerts after `port-forward.ps1`.
+its section in [the runbook](docs/runbook.md). Locally, see http://localhost:9090/alerts.
 
 **Delivery** (`.github/workflows/delivery.yml`, on main and `v*` tags):
 
 1. Publish every image to GHCR with an SBOM, provenance and a signed attestation; fail on fixable critical
    vulnerabilities (Trivy).
-2. Deploy those images to a kind cluster and run the system tests, the chaos experiments and the k6 smoke test.
-3. Promote to the `staging` environment when `vars.STAGING_ENABLED` is set (secret `STAGING_KUBECONFIG`, variable
-   `STAGING_URL`).
+2. Run exactly those images with docker compose on the runner, then the system tests, the chaos experiments and the
+   k6 smoke test against them.
 
 ## Running the services
 

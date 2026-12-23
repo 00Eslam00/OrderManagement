@@ -1,6 +1,7 @@
 # ADR-0016: Health probes, resilience and graceful shutdown
 
-- Status: Accepted, amended by ADR-0018 (broker checks report Degraded)
+- Status: Accepted, amended by ADR-0018 (broker checks report Degraded) and ADR-0019 (no Kubernetes: the gateway's
+  active health checks are what use readiness)
 - Date: 2026-12-03
 
 ## Context

@@ -21,7 +21,7 @@ C4Context
   Rel(oms, psp, "Authorizes, refunds")
   Rel(oms, obs, "Exports telemetry", "OTLP")
   Rel(oncall, obs, "Investigates")
-  Rel(oncall, oms, "Operates", "kubectl, oms-ops")
+  Rel(oncall, oms, "Operates", "docker compose, oms-ops")
 ```
 
 ## 2. Containers
@@ -158,39 +158,40 @@ least once and processed effectively once.
 
 ```mermaid
 C4Deployment
-  title Deployment: Kubernetes (Docker Desktop locally, kind in CI, any cluster for staging)
-  Deployment_Node(cluster, "Kubernetes cluster", "namespace oms") {
-    Deployment_Node(edge, "Edge", "LoadBalancer or Gateway API") {
-      Container(webp, "web", "nginx-unprivileged", "port 8080")
-      Container(gwp, "gateway", "HPA 2-6", "port 8080")
+  title Deployment: docker compose (locally, and on the CI runner against the published images)
+  Deployment_Node(host, "Docker host", "compose project oms, one network") {
+    Deployment_Node(edge, "Published ports", "localhost") {
+      Container(webp, "web", "nginx-unprivileged", "5173 -> 8080")
+      Container(gwp, "gateway", "YARP", "5100 -> 8080")
     }
-    Deployment_Node(apps, "Release oms", "Helm chart deploy/helm/oms") {
-      Container(svc, "identity, catalog, ordering, inventory, payment, shipping, tracking", "chiseled .NET images, non-root, read-only FS", "migrate init container; probes; PDB; NetworkPolicy")
+    Deployment_Node(apps, "Services", "docker-compose.yml, oms/<name> images") {
+      Container(svc, "identity, catalog, ordering, inventory, payment, shipping, tracking", "chiseled .NET images, non-root", "migrations on startup; /health/live, /health/ready")
     }
-    Deployment_Node(infra, "Release oms-infra", "Helm chart deploy/helm/oms-infra (dev only)") {
-      ContainerDb(sqlp, "sqlserver", "StatefulSet + PVC")
-      ContainerQueue(rabbitp, "rabbitmq", "StatefulSet + PVC")
-      ContainerQueue(kafkap, "kafka", "StatefulSet, KRaft")
-      ContainerDb(redisp, "redis", "Deployment")
-      Container(otel, "otel-collector, prometheus, grafana, jaeger, seq", "Observability")
+    Deployment_Node(infra, "Infrastructure", "docker-compose.infra.yml") {
+      ContainerDb(sqlp, "sqlserver", "volume")
+      ContainerQueue(rabbitp, "rabbitmq", "volume")
+      ContainerQueue(kafkap, "kafka", "KRaft, volume")
+      ContainerDb(redisp, "redis")
+      Container(otel, "otel-collector, prometheus, grafana, jaeger, seq", "Observability", "configs in deploy/observability")
     }
   }
-  Rel(gwp, svc, "HTTP, by Service DNS")
+  Rel(gwp, svc, "HTTP, by service name")
   Rel(svc, sqlp, "TDS")
   Rel(svc, rabbitp, "AMQP")
   Rel(svc, kafkap, "Kafka protocol")
   Rel(svc, otel, "OTLP")
 ```
 
-In production the `oms-infra` release is replaced by managed services or operators: Azure SQL, the RabbitMQ
-Cluster Operator, Strimzi, a managed Redis. The app chart only needs their addresses and Secret names (ADR-0017).
+Only the gateway and the UI publish ports; everything else is reachable by name on the compose network. A
+production host would keep the same images and swap the infrastructure stack for managed services (SQL Server,
+RabbitMQ, Kafka, Redis): the services only need their addresses and credentials, as environment variables (ADR-0019).
 
 ## Quality attributes and where they are verified
 
 | Attribute | Mechanism | Verified by |
 |---|---|---|
 | No lost or duplicated orders | Outbox, inbox, idempotency keys, saga compensation | Integration tests per service; `SystemTests` journeys; chaos tests |
-| Survives a crashed service or broker | Durable queues, retry tiers, Degraded broker health, readiness | `ChaosTests` (payment and ordering crashes, RabbitMQ and Kafka outages, Identity down) |
-| Latency under load | Hybrid cache, async workflow, HPA | k6 `tests/load/load.js` thresholds |
-| Security | JWT (RS256, JWKS), per-service authorization, rate limits, hardened pods, NetworkPolicy | `AccessTests`, gateway and identity integration tests, `Deploy.Tests` |
+| Survives a crashed service or broker | Durable queues, retry tiers, Degraded broker health, readiness | `ChaosTests` on compose (payment and ordering crashes, RabbitMQ and Kafka outages, Identity down) |
+| Latency under load | Hybrid cache, async workflow, scalable stateless services | k6 `tests/load/load.js` thresholds |
+| Security | JWT (RS256, JWKS), per-service authorization, rate limits, non-root chiseled images, only the gateway exposed | `AccessTests`, gateway and identity integration tests, `Deploy.Tests` |
 | Operability | OpenTelemetry, alerts with runbook links, DLQ/DLT replay | `Deploy.Tests` (`OperationsTests`), replay integration tests |
