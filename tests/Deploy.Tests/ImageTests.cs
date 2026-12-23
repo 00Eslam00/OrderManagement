@@ -24,6 +24,17 @@ public sealed class ImageTests
     }
 
     [Fact]
+    public void The_ui_image_takes_alpine_security_fixes_without_waiting_for_a_new_nginx_base()
+    {
+        // Found by the delivery workflow's Trivy gate: the nginx base shipped a critical brotli-libs fix behind.
+        var dockerfile = Repo.Read("deploy", "docker", "web.Dockerfile");
+        var runtime = dockerfile[dockerfile.LastIndexOf("FROM ", StringComparison.Ordinal)..];
+
+        runtime.ShouldContain("apk upgrade --no-cache");
+        runtime.TrimEnd().ShouldEndWith("USER 101", customMessage: "back to the unprivileged user after upgrading as root");
+    }
+
+    [Fact]
     public void Development_secrets_never_reach_the_build_context()
     {
         var ignored = File.ReadAllLines(Repo.PathOf(".dockerignore"));

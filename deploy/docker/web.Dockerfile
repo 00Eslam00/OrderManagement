@@ -10,6 +10,10 @@ COPY web/tracking-ui/ ./
 RUN npm test && npm run build
 
 FROM nginxinc/nginx-unprivileged:1.29-alpine AS runtime
+# The base image is rebuilt less often than Alpine ships security fixes (the Trivy gate in delivery.yml caught a
+# critical brotli-libs one), so take them now, as root, then drop back to nginx's unprivileged user below.
+USER root
+RUN apk upgrade --no-cache
 ARG VERSION=dev
 LABEL org.opencontainers.image.title="oms-web" org.opencontainers.image.version="${VERSION}"
 COPY deploy/docker/web/nginx.conf /etc/nginx/conf.d/default.conf
