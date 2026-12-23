@@ -1,0 +1,193 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/jetbrains-mono";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/*
+ * Design tokens. Components use the semantic names (bg-surface, text-muted-foreground, border-border…), never raw
+ * colours, so light and dark are two value sets of one system rather than a flipped palette.
+ */
+:root {
+  --background: #f7f8fa;
+  --surface: #ffffff;
+  --surface-muted: #f9fafb;
+  --surface-sunken: #f2f4f7;
+  --foreground: #171b26;
+  --muted-foreground: #667085;
+  --subtle-foreground: #98a2b3;
+  --border: #e6e9ef;
+  --border-strong: #d0d5dd;
+  --input: #d9dde5;
+  --ring: #4f46e5;
+
+  --primary: #4f46e5;
+  --primary-hover: #4338ca;
+  --primary-foreground: #ffffff;
+  --primary-soft: #eef0ff;
+  --primary-soft-foreground: #3730a3;
+
+  --danger: #d92d20;
+  --danger-hover: #b42318;
+  --danger-soft: #fef3f2;
+  --danger-soft-foreground: #b42318;
+  --success-soft: #ecfdf3;
+  --success-soft-foreground: #067647;
+  --warning-soft: #fffaeb;
+  --warning-soft-foreground: #b54708;
+
+  --sidebar: #ffffff;
+  --shadow-color: 220 30% 20%;
+
+  /* Charts: slot 1 of the validated categorical palette, and recessive grid ink. */
+  --chart-1: #4f46e5;
+  --chart-grid: #eef0f4;
+  --chart-axis: #98a2b3;
+}
+
+.dark {
+  --background: #0b0d12;
+  --surface: #12151c;
+  --surface-muted: #151922;
+  --surface-sunken: #0f1218;
+  --foreground: #e7e9ee;
+  --muted-foreground: #949bad;
+  --subtle-foreground: #6b7286;
+  --border: #232836;
+  --border-strong: #303747;
+  --input: #2c3242;
+  --ring: #818cf8;
+
+  --primary: #6d6af5;
+  --primary-hover: #7f7cf7;
+  --primary-foreground: #ffffff;
+  --primary-soft: #1d1f3a;
+  --primary-soft-foreground: #b4b8ff;
+
+  --danger: #f04438;
+  --danger-hover: #f97066;
+  --danger-soft: #2a1414;
+  --danger-soft-foreground: #fda29b;
+  --success-soft: #0f2419;
+  --success-soft-foreground: #75e0a7;
+  --warning-soft: #2a1f0d;
+  --warning-soft-foreground: #fec84b;
+
+  --sidebar: #0e1117;
+  --shadow-color: 0 0% 0%;
+
+  --chart-1: #8b88f8;
+  --chart-grid: #1c2130;
+  --chart-axis: #6b7286;
+}
+
+@theme inline {
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, "SFMono-Regular", Menlo, monospace;
+
+  --color-background: var(--background);
+  --color-surface: var(--surface);
+  --color-surface-muted: var(--surface-muted);
+  --color-surface-sunken: var(--surface-sunken);
+  --color-foreground: var(--foreground);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-subtle-foreground: var(--subtle-foreground);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary-soft: var(--primary-soft);
+  --color-primary-soft-foreground: var(--primary-soft-foreground);
+  --color-danger: var(--danger);
+  --color-danger-hover: var(--danger-hover);
+  --color-danger-soft: var(--danger-soft);
+  --color-danger-soft-foreground: var(--danger-soft-foreground);
+  --color-success-soft: var(--success-soft);
+  --color-success-soft-foreground: var(--success-soft-foreground);
+  --color-warning-soft: var(--warning-soft);
+  --color-warning-soft-foreground: var(--warning-soft-foreground);
+  --color-sidebar: var(--sidebar);
+
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-xl: 14px;
+
+  --shadow-xs: 0 1px 2px hsl(var(--shadow-color) / 0.05);
+  --shadow-card: 0 1px 2px hsl(var(--shadow-color) / 0.04), 0 1px 3px hsl(var(--shadow-color) / 0.04);
+  --shadow-pop: 0 12px 32px -8px hsl(var(--shadow-color) / 0.18), 0 2px 6px hsl(var(--shadow-color) / 0.06);
+}
+
+@layer base {
+  * {
+    border-color: var(--color-border);
+  }
+
+  html {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    background: var(--color-background);
+    color: var(--color-foreground);
+    font-family: var(--font-sans);
+    font-feature-settings: "cv11", "ss01";
+    font-size: 14px;
+    line-height: 1.5;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-ring);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background: color-mix(in srgb, var(--primary) 22%, transparent);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+@layer components {
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Leaflet in dark mode: dim the tiles instead of inverting them. */
+  .dark .leaflet-tile-pane {
+    filter: brightness(0.72) contrast(1.1) saturate(0.8);
+  }
+
+  .leaflet-container {
+    font-family: var(--font-sans);
+    background: var(--color-surface-sunken);
+  }
+}
+
+@keyframes page-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.page-enter {
+  animation: page-in 180ms ease-out both;
+}

@@ -493,7 +493,7 @@ $RECYCLE.BIN/
 **/keys/*.pem
 
 # Tracking UI build output
-web/tracking-ui/dist/
+web/console/dist/
 web/tracking-ui/*.tsbuildinfo
 
 

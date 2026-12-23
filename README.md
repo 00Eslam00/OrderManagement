@@ -49,7 +49,7 @@ src/Services/         Ordering, Inventory (Clean Architecture); Catalog, Payment
 src/Gateway/          YARP gateway: the single entry point
 src/Tools/Oms.Ops/    operator CLI: list and replay dead letters (image oms/ops)
 requests/             walkthrough.http: the whole flow through the gateway
-web/tracking-ui/      React app: follow an order live on a map
+web/console/          OMS Console: the web frontend for customers, support and admins (React)
 tests/                unit, integration, architecture and end-to-end tests; SystemTests (deployed system + chaos)
 tests/load/           k6 smoke and load tests
 deploy/docker/        container images: one Dockerfile for every .NET service, one for the UI (nginx)
@@ -205,13 +205,7 @@ Access tokens are RS256 JWTs (15 min) verified by every service via the JWKS at 
 - **Access:** customers track only their own orders; staff can track any.
 - **Snapshot over HTTP:** `GET /api/v1/tracking/{orderId}`.
 - **Scale-out:** several Tracking instances share a Redis backplane, so a push reaches the browser whichever instance consumed the event.
-- **UI:** the **React UI** in [web/tracking-ui](web/tracking-ui) shows login, your orders, then a live map, progress bar and timeline.
-
-```bash
-cd web/tracking-ui && npm install && npm run dev
-```
-
-Then open http://localhost:5173 while the backend runs.
+- **UI:** the [OMS Console](#web-console) follows every order live: status, timeline, progress and the courier on a map.
 
 > **Security:** SignalR's Redis backplane is pinned to 9.0.23 for CVE-2026-114147. Hosts also need the **ASP.NET Core 9.0.23+ runtime** (or .NET 10.0.15+); see ADR-0014.
 
@@ -334,6 +328,26 @@ its section in [the runbook](docs/runbook.md). Locally, see http://localhost:909
 2. Run exactly those images with docker compose on the runner, then the system tests, the chaos experiments and the
    k6 smoke test against them.
 
+## Web console
+
+The **OMS Console** ([web/console](web/console), [ADR-0020](docs/adr/0020-oms-console.md)) is the frontend for the
+whole system. It talks only to the gateway. What it calls, and what the backend doesn't offer yet:
+[docs/frontend-integration-plan.md](docs/frontend-integration-plan.md).
+
+- **Customers:** register, browse products, place orders, follow each one live to delivery, and cancel before it ships.
+- **Support:** look up any customer's orders by order or customer id, and cancel them.
+- **Admins:** also manage the catalog and stock, and grant roles.
+
+With the backend running (compose, or the services from the IDE):
+
+```bash
+cd web/console && npm install && npm run dev
+```
+
+Open http://localhost:5173 and sign in as `admin@oms.local` / `Admin_Passw0rd!`, or register a customer. In compose
+the same app is served by the `web` container on the same port. `npm run lint`, `npm test` and `npm run build`
+are what CI and the image run.
+
 ## Running the services
 
 ```bash
@@ -386,7 +400,7 @@ dotnet run --project src/Services/Tracking/Tracking.Api --launch-profile http
 | Inventory | http://localhost:5103/scalar/v1 | [Inventory.Api.http](src/Services/Inventory/Inventory.Api/Inventory.Api.http) |
 | Payment | http://localhost:5104/scalar/v1 | n/a (message-driven; one read endpoint) |
 | Shipping | http://localhost:5105/scalar/v1 | n/a (message-driven; one read endpoint) |
-| Tracking | http://localhost:5107/scalar/v1 | [web/tracking-ui](web/tracking-ui) (live) |
+| Tracking | http://localhost:5107/scalar/v1 | [web/console](web/console) (live) |
 
 Start Identity first: the other services fetch its signing keys. In Development each service creates its database (`Identity`, `Ordering`, `Catalog`, `Inventory`, `Payment`, `Shipping`, `Tracking`) and applies migrations on startup.
 

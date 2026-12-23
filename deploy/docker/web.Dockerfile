@@ -1,13 +1,13 @@
 # syntax=docker/dockerfile:1
-# The tracking UI: a static Vite build served by unprivileged nginx (uid 101, port 8080), which also proxies /api
+# The OMS Console (web/console): a static Vite build served by unprivileged nginx (uid 101, port 8080), which also proxies /api
 # and /hubs to the gateway, so the browser talks to one origin. Build from the repository root:
 #   docker build -f deploy/docker/web.Dockerfile -t oms/web .
 FROM node:22-alpine AS build
 WORKDIR /ui
-COPY web/tracking-ui/package.json web/tracking-ui/package-lock.json ./
+COPY web/console/package.json web/console/package-lock.json ./
 RUN --mount=type=cache,id=oms-npm,target=/root/.npm npm ci --no-audit --no-fund
-COPY web/tracking-ui/ ./
-RUN npm test && npm run build
+COPY web/console/ ./
+RUN npm run lint && npm test && npm run build
 
 FROM nginxinc/nginx-unprivileged:1.29-alpine AS runtime
 # The base image is rebuilt less often than Alpine ships security fixes (the Trivy gate in delivery.yml caught a

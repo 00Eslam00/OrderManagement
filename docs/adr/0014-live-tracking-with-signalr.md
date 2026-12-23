@@ -38,7 +38,7 @@ With several Tracking instances, a browser is connected to one instance while it
 - `/hubs/tracking/**` is proxied with WebSockets and **without a rate-limit policy**: long polling and reconnects make many requests that shouldn't use up the user's API budget.
 - `/api/v1/tracking/**` uses the normal per-user limit.
 
-### React UI (`web/tracking-ui`)
+### React UI (`web/tracking-ui`, since replaced by the OMS Console: see ADR-0020)
 - Vite, React 18, TypeScript, `@microsoft/signalr` and Leaflet with OpenStreetMap tiles.
 - Login, "your orders", then a live view: status badge, progress bar, map with the courier's route, and the timeline.
 - Talks only to the gateway; the dev server proxies `/api` and `/hubs`, so there's one origin and no CORS.

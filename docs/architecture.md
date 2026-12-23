@@ -33,7 +33,7 @@ C4Container
   title Containers
   Person(customer, "Customer / back office")
   System_Boundary(oms, "Order Management System") {
-    Container(web, "Web UI", "React, Vite, nginx", "Catalog, checkout, order history, live map")
+    Container(web, "OMS Console", "React, Vite, nginx", "Orders, live tracking, catalog, stock, roles")
     Container(gateway, "API gateway", "ASP.NET Core, YARP", "Routing, rate limits, correlation ids, health-aware load balancing")
     Container(identity, "Identity", "ASP.NET Core Identity", "Accounts; issues RS256 JWTs and rotating refresh tokens; JWKS")
     Container(catalog, "Catalog", "ASP.NET Core, vertical slices", "Products; hybrid cache (memory + Redis)")
