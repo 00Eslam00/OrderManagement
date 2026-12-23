@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- Black-box tests against a deployed system (compose, Docker Desktop, kind in CI): only HTTP, SignalR and kubectl.
+  <!-- Black-box tests against the running system (docker compose, locally and in CI): only HTTP, SignalR and docker compose.
        No project references on purpose: these tests know the system only from the outside. -->
   <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" />
