@@ -7,7 +7,13 @@ var builder = WebApplication.CreateBuilder(args);
 // make authorization decisions: every service validates the token and enforces its own rules (defence in depth).
 builder.AddServiceDefaults();
 builder.Services.AddHealthChecks();
-builder.Services.AddReverseProxy().LoadFromConfig(builder.Configuration.GetSection("ReverseProxy"));
+// Services sit next to the gateway, so a healthy one connects in milliseconds. Without a short connect timeout (YARP
+// waits 15 s), a stopped service whose name no longer resolves, or one that drops packets, holds every request to it
+// until the passive health check gives up on it (ADR-0019). The lookup counts as part of connecting.
+var connectTimeout = builder.Configuration.GetValue("Gateway:ConnectTimeout", TimeSpan.FromSeconds(2));
+builder.Services.AddReverseProxy()
+    .LoadFromConfig(builder.Configuration.GetSection("ReverseProxy"))
+    .ConfigureHttpClient((_, handler) => handler.ConnectTimeout = connectTimeout);
 builder.Services.AddGatewayRateLimiting();
 builder.Services.AddTrustedProxies(builder.Configuration);
 
