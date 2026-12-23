@@ -46,8 +46,12 @@ public sealed class ReplayTests(MessagingFixture fixture) : IAsyncLifetime
         await MessagingFixture.Eventually(
             () => FlakyHandler.Attempts.TryGetValue(orderId, out var n) && n == 2 ? "done" : null,
             "the replayed message succeeds on its first retry");
+        // The attempt is counted when the handler starts; its row exists once the transaction commits.
+        await MessagingFixture.Eventually(
+            async () => await fixture.CountWidgets(orderId) == 1 ? "committed" : null,
+            "the successful attempt's row is committed");
         await Task.Delay(300, Ct);
-        (await fixture.CountWidgets(orderId)).ShouldBe(1);
+        (await fixture.CountWidgets(orderId)).ShouldBe(1, "only the successful attempt's row survives");
         (await fixture.MessageCount(RabbitMqTopology.DeadLetterQueue(_service))).ShouldBe(0u);
     }
 
