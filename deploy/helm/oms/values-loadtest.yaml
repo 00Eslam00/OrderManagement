@@ -1,7 +1,0 @@
-# Layer on top of values-local.yaml for load tests (tests/load): the gateway's per-user and per-address limits
-# would otherwise throttle k6 itself. Never use in production.
-#   helm upgrade oms deploy/helm/oms -n oms -f deploy/helm/oms/values-local.yaml -f deploy/helm/oms/values-loadtest.yaml
-gateway:
-  rateLimits:
-    perUser: 1000000
-    auth: 100000

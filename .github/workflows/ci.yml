@@ -26,11 +26,6 @@ jobs:
           path: ~/.nuget/packages
           key: nuget-${{ runner.os }}-${{ hashFiles('**/Directory.Packages.props', '**/*.csproj') }}
 
-      # Deploy.Tests render the Helm charts.
-      - uses: azure/setup-helm@v4
-        with:
-          version: v4.3.2
-
       - run: dotnet restore
       - run: dotnet build --no-restore -c Release
       # Docker is available on ubuntu runners, so Testcontainers integration tests run here too. SystemTests skip
@@ -61,8 +56,8 @@ jobs:
       - run: npm test
       - run: npm run build
 
-  # Every image builds from the same recipes as compose and Kubernetes (deploy/docker). Publishing, scanning and
-  # deploying are in delivery.yml.
+  # Every image builds from the same recipes as compose (deploy/docker). Publishing, scanning and the system tests
+  # on the published images are in delivery.yml.
   images:
     runs-on: ubuntu-latest
     strategy:

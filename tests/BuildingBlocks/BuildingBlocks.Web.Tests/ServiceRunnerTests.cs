@@ -10,8 +10,8 @@ using TestSupport;
 namespace BuildingBlocks.Web.Tests;
 
 /// <summary>
-/// In Kubernetes each pod's init container runs the same image with <c>Database:MigrateAndExit=true</c>: it applies
-/// migrations (and seed data) and exits, so the API container only starts against an up-to-date schema (ADR-0017).
+/// A release runs the same image once with <c>Database:MigrateAndExit=true</c>: it applies migrations (and seed data)
+/// and exits, so the new version only starts against an up-to-date schema (ADR-0017).
 /// </summary>
 public sealed class ServiceRunnerTests
 {

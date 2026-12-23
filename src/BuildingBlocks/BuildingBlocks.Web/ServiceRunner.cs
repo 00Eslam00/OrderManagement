@@ -6,8 +6,8 @@ namespace BuildingBlocks.Web;
 /// <summary>
 /// How a service process starts, decided by configuration (ADR-0017):
 /// <list type="bullet">
-/// <item><c>Database:MigrateAndExit=true</c>: apply migrations and seed data, then exit. Kubernetes runs this as the
-/// pod's init container, so the API only starts against an up-to-date schema.</item>
+/// <item><c>Database:MigrateAndExit=true</c>: apply migrations and seed data, then exit. A release runs this as a
+/// one-off job before the new version serves (e.g. <c>docker compose run --rm ordering --Database:MigrateAndExit=true</c>).</item>
 /// <item><c>Database:ApplyMigrationsOnStartup=true</c>: migrate, then serve (local development and compose).</item>
 /// <item>otherwise: just serve.</item>
 /// </list>
@@ -25,7 +25,7 @@ public static class ServiceRunner
                 throw new InvalidOperationException("Database:MigrateAndExit is set, but this service has no database to migrate.");
             }
 
-            // A failure propagates: the process exits non-zero and Kubernetes retries the init container.
+            // A failure propagates: the process exits non-zero, so the release stops before the new version serves.
             await migrate(app.Services).ConfigureAwait(false);
             return;
         }

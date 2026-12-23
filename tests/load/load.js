@@ -1,6 +1,6 @@
 // Load: browsing and checkout together at a steady arrival rate, with service-level thresholds.
-// The gateway's rate limits (100/min per user, 10 logins/min per address) would throttle the test itself, so deploy
-// with deploy/helm/oms/values-loadtest.yaml first (see README "Load and chaos testing").
+// The gateway's rate limits (100/min per user, 10 logins/min per address) would throttle the test itself, so lift
+// them first: GATEWAY_PER_USER_LIMIT / GATEWAY_AUTH_LIMIT, then "docker compose up -d gateway" (README "Hardening").
 //   docker run --rm -i -e BASE_URL=http://host.docker.internal:5100 -v ${PWD}/tests/load:/scripts grafana/k6:1.4.2 run /scripts/load.js
 import { sleep } from "k6";
 import { Counter, Trend } from "k6/metrics";

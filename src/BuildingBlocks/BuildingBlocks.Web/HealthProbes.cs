@@ -9,12 +9,12 @@ using Microsoft.Extensions.Hosting;
 namespace BuildingBlocks.Web;
 
 /// <summary>
-/// Kubernetes-style probes (ADR-0016):
+/// Liveness and readiness probes (ADR-0016):
 /// <list type="bullet">
 /// <item><c>/health/live</c>: the process is up and serving. Runs no checks, so an outage of SQL Server or a broker
 /// never makes the orchestrator restart every replica.</item>
 /// <item><c>/health/ready</c> (and <c>/health</c>): every registered check (database, RabbitMQ consumer, Kafka
-/// consumer, shutdown). Unready replicas are taken out of load balancing (Kubernetes, the gateway's active checks).</item>
+/// consumer, shutdown). Unready instances are taken out of load balancing by the gateway's active checks.</item>
 /// </list>
 /// </summary>
 public static class HealthProbes

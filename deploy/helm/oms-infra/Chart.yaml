@@ -1,9 +1,0 @@
-apiVersion: v2
-name: oms-infra
-description: >-
-  Development infrastructure for the Order Management System on Kubernetes: SQL Server, RabbitMQ, Kafka (KRaft),
-  Redis and the observability stack. Single replicas, no HA. Production uses managed services or operators instead
-  (ADR-0017); the oms chart only needs their addresses and credentials.
-type: application
-version: 0.1.0
-appVersion: "1.0.0"

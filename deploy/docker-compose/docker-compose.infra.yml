@@ -79,11 +79,11 @@ services:
       kafka: { condition: service_healthy }
 
   # ---- Observability (ADR-0015): services export OTLP to the collector, which fans out to the backends below. ----
-  # The configs live in the infra Helm chart, so compose and Kubernetes run the same ones.
+  # The configs live in deploy/observability (alert rules included; Deploy.Tests checks they're mounted).
   otel-collector:
     image: otel/opentelemetry-collector-contrib:0.165.0
     command: ["--config=/etc/otelcol/config.yaml"]
-    volumes: ["../helm/oms-infra/files/observability/otel-collector.yaml:/etc/otelcol/config.yaml:ro"]
+    volumes: ["../observability/otel-collector.yaml:/etc/otelcol/config.yaml:ro"]
     ports:
       - "4317:4317"    # OTLP gRPC (services export here)
       - "4318:4318"    # OTLP HTTP
@@ -99,8 +99,8 @@ services:
     image: prom/prometheus:v3.16.0
     command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=7d"]
     volumes:
-      - ../helm/oms-infra/files/observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
-      - ../helm/oms-infra/files/observability/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - ../observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ../observability/alerts.yml:/etc/prometheus/alerts.yml:ro
       - prometheus-data:/prometheus
     ports: ["9090:9090"]
     depends_on: [otel-collector]
@@ -114,8 +114,8 @@ services:
       GF_AUTH_DISABLE_LOGIN_FORM: "true"
       GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/oms-overview.json
     volumes:
-      - ../helm/oms-infra/files/observability/grafana/provisioning:/etc/grafana/provisioning:ro
-      - ../helm/oms-infra/files/observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - ../observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ../observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
     ports: ["3000:3000"]
     depends_on: [prometheus]
 

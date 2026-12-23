@@ -1,8 +1,0 @@
-# Staging (delivery workflow, "staging" environment). The registry, repository and tag are passed with --set.
-# Infrastructure is external: point `infra` at it and create its Secrets before the first deploy. Create the pull
-# secret once:
-#   kubectl -n oms create secret docker-registry ghcr --docker-server=ghcr.io --docker-username=<user> --docker-password=<PAT with read:packages>
-imagePullSecrets:
-  - name: ghcr
-
-# No seeded admin and no dev credentials: environment stays Production (the chart default).

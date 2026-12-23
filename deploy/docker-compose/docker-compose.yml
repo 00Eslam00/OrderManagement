@@ -1,5 +1,5 @@
 # The whole system in containers: the infrastructure (included below) plus every service, the gateway and the UI,
-# built from deploy/docker. The images are the ones Kubernetes runs (oms/<service>:dev).
+# built from deploy/docker (oms/<service>:dev; the delivery workflow publishes the same recipes to GHCR).
 #   docker compose -f deploy/docker-compose/docker-compose.yml up -d --build
 #   UI: http://localhost:5173   API: http://localhost:5100   (stop the IDE-run services first: same ports)
 name: oms
@@ -103,6 +103,10 @@ services:
       ReverseProxy__Clusters__shipping__Destinations__primary__Address: http://shipping:8080/
       ReverseProxy__Clusters__tracking__Destinations__primary__Address: http://tracking:8080/
       Gateway__TrustedProxies__0: 172.16.0.0/12 # the web container (Docker networks)
+      # 100 requests/min per user, 10 logins/min per address. A k6 load run lifts them (README "Hardening"):
+      #   $env:GATEWAY_PER_USER_LIMIT = 1000000; $env:GATEWAY_AUTH_LIMIT = 100000; docker compose ... up -d gateway
+      Gateway__RateLimits__PerUser__PermitLimit: ${GATEWAY_PER_USER_LIMIT:-100}
+      Gateway__RateLimits__Auth__PermitLimit: ${GATEWAY_AUTH_LIMIT:-10}
     ports: ["5100:8080"]
     depends_on: [identity, catalog, inventory, ordering, payment, shipping, tracking]
 
@@ -112,6 +116,16 @@ services:
     build: { context: ../.., dockerfile: deploy/docker/web.Dockerfile }
     ports: ["5173:8080"]
     depends_on: [gateway]
+
+  # Operator CLI (ADR-0018): list and replay dead letters. Never started by "up" (profile "tools"):
+  #   docker compose -f deploy/docker-compose/docker-compose.yml run --rm ops dlq list payment
+  ops:
+    image: oms/ops:dev
+    build: { <<: *build, args: { PROJECT: src/Tools/Oms.Ops } }
+    profiles: [tools]
+    environment:
+      ConnectionStrings__RabbitMq: amqp://${RABBITMQ_USER:-oms}:${RABBITMQ_PASSWORD:-oms}@rabbitmq:5672
+      ConnectionStrings__Kafka: kafka:29092
 
 volumes:
   identity-keys:

@@ -1,9 +1,0 @@
-# The delivery workflow's kind cluster: images from the registry (pre-loaded into the node), no LoadBalancer
-# (kind has none; the workflow port-forwards the gateway), and a seeded admin for the system tests.
-# The registry, repository and tag are passed with --set.
-image:
-  pullPolicy: IfNotPresent
-
-identity:
-  seedAdmin:
-    password: Admin_Passw0rd! # throwaway cluster; the same dev credential as values-local.yaml

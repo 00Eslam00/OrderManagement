@@ -34,8 +34,8 @@ export function useTracking(orderId: string, token: string) {
 
     const hub: HubConnection = new HubConnectionBuilder()
       // Browsers can't put headers on a WebSocket, so the client sends ?access_token= (accepted on /hubs only).
-      // WebSockets only, without the negotiate round trip: with several Tracking pods behind a Kubernetes Service,
-      // negotiate and connect could land on different pods. One long-lived socket needs no sticky sessions.
+      // WebSockets only, without the negotiate round trip: with several Tracking instances behind a load balancer,
+      // negotiate and connect could land on different ones. One long-lived socket needs no sticky sessions.
       .withUrl("/hubs/tracking", {
         accessTokenFactory: () => token,
         skipNegotiation: true,
